@@ -1254,6 +1254,86 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     `window.hallwayCombatGame` is a handle whose `destroy()` takes no arguments; `.game` is the live `Hall`
     (`.world` is the sim). Headless: replace `g.frame` with a no-op and step `world.step(1/60)` then
     `handleEvents()/syncScenery()/syncFighters()/renderer.render()` yourself (SwiftShader is a few fps).
+- **Night Shift Courier** (`src/night-shift-courier.js` + `src/night-shift-courier/{levels,sim}.js`) — a
+  side-scrolling **action platformer** built for **OpenGame Game Jam #1** (Action & RPG shelf, art tile
+  `src/menu-art/nightshiftcourier.webp`). You are a rooftop courier on the night shift: run, jump, swing on a
+  **snap-tether grapple**, air-brake, and toss parcels into drop chutes mid-run; **five legs** with a waystation
+  between each. It follows the jam brief's design note closely, so check that text before changing a rule.
+  - **Controls.** A/D or ←/→ run + air-steer; **Space** jump (a second press in the air = double jump; releasing early
+    cuts the jump); **mouse aim + LMB** fires the tether at the ring nearest the cursor (inside `aimTol` 150 px and
+    the grapple range 380 px, with line of sight): **hold** = swing on a fixed-radius pendulum and **release to
+    launch**, **tap** (release inside `tapT` 0.2 s) **or Space mid-swing** = reel in fast (`reelSpeed` 860) and pop off
+    at the ring; **Shift / RMB / S** = air-brake in the air (bleeds horizontal speed, caps the fall at `brakeFall`)
+    and a **slide** on the ground (lower hitbox, keeps momentum, gains speed down awnings, and **crawls** on
+    (`crawl` 130 px/s) if a beam roofs you in so a slide can never strand you); **E / F** tosses a parcel at a chute
+    in range (`tossR` 210); **Q** is a keyboard grapple at the best ring ahead; Esc/P pauses, R restarts the leg.
+    Touch: ◀ ▶ + JUMP + BRAKE + TOSS buttons, and **touching the field fires the grapple** at that point (hold to
+    swing, quick tap to reel). Hints have a phone wording (`hint(x, text, touchText)`).
+    **Wall-kick was deliberately cut** (the brief says "double-jump (or wall-kick)"): the bot used unlimited
+    wall-kicks to climb the face of a skybridge and walk over the top of it.
+  - **Split for testing.** `levels.js` (course data, UMD) and `sim.js` (the rules, UMD) are pure; the view is
+    `night-shift-courier.js`. `World` keeps *all* mutable state in `world.d` so `clone()` is a `structuredClone`
+    (the bot plans by cloning); the level is immutable and shared. `TUNE` in sim.js is the one place for numbers.
+    Step at a fixed 1/60 (3 substeps, so nothing tunnels); input is `setInput` (held), `pressJump/pressGrapple/
+    releaseGrapple/pressToss` (edges), `aim(x,y)`; `drainEvents()` feeds sounds/particles. `aimTarget()` is the
+    side-effect-free preview of what a click would grab (the view draws it as the green reticle line).
+    `Campaign` is the 5-leg run: `complete(result)` banks tips into `cash` and lifetime `score`, `buy(id)` spends
+    cash only (score is never spent).
+  - **Cargo drives the physics** (`CARGO`): `standard`; `heavy` (gravity ×1.22, so swings drop lower/faster; vents lift
+    it ×0.45; wind ×0.7); `light` (gravity ×0.88, vents lift ×1.9, wind ×1.35); `fragile` (×1.8 damage, worth 1.5×).
+    The carried kind is the **head of `d.parcels`** (one parcel per chute, delivered in order), so leg 5 mixes kinds.
+    **Integrity** (100%) is the life bar: a landing faster than `safeLand` 640 px/s, a wall hit above `wallSafe` 380
+    px/s and a ceiling bump cost `damage × dmgMul()`; hitting 0 fails the leg (retry). Water (or a broken skylight
+    over the pit) **respawns at the last checkpoint**: +5 s, −12%. Tips per parcel = 100 × cargo value × (0.5 + 0.5 ×
+    integrity) × **1.5 if drive-by** (airborne or > 220 px/s) × a combo of consecutive clean deliveries (+10% each,
+    max +50%, reset by any damage). Finishing adds a time bonus (6 $/s under `par`) and a condition bonus; stars:
+    all parcels + ≥50% = 2, + ≥75% and on par = 3. Costs: Harness $350, Coil $450, Reel $550 (income is ~$700-1000
+    per leg, so you can't buy everything at once).
+  - **Upgrades** (`UPGRADES`): **Gyro-Stabilized Harness** halves landing/wall/ceiling damage; **Extended Coil**
+    ×1.25 range and rings glow from `coilSeeMul` 1.5× the range; **Kinetic Reel** — releasing a swing at ≥ 90% of its
+    peak speed (and ≥ `kineticMin` 470) gives a 1.4 s speed burst (×1.35 run, ×1.1 kick) and refills the air jump.
+    *The brief says it "refills air-dash"; there is no dash (Shift is the brake), so it refills the air jump.*
+  - **Levels are composed, not drawn.** `levels.js` has a `Builder` with a cursor and templates: `roof`, `hop`, `span`
+    (rings over a gap), `crane` (moving hooks, sinusoidal `move`), `awning` (sloped one-way segment), `tunnel` (beam
+    26 px above the floor: slide), `glassDrop` (skylight 70 px below the roofs that **shatters if landed on faster
+    than `glassSafe` 380 px/s**, with a skybridge overhead so you can't jump it; you air-brake onto it or time a
+    double jump to soften the landing), `dropAlley` (a 240-280 px pit under a skybridge: drop in, air-brake or pay for
+    it, then climb an odd number of zig-zag ledges), `vent` (updraft zone + a far roof `rise` higher), `crosswind`,
+    `gate` (timed, never crushes you: it stays open while you stand in it), `finish` (the depot door + spire).
+    Legs: 1 Lower Docks (standard), 2 Mid-Rise Cranes (heavy; moving rings, awnings, a tunnel), 3 Neon Market
+    (fragile; skylights, alleys, tunnels), 4 Wind Tunnel Spires (light; vents, crosswinds, 700-780 px spans that need
+    rings), 5 Skybridge Express (mixed cargo; everything, ~17,700 px, par 90 s). **Keep roof y between ~150 and
+    ~670** (the camera and water assume it) and balance vent rises with drops or a leg drifts off the top.
+  - **The bot proves every leg is winnable and found most of the design bugs.**
+    `node experiments/night-shift-bot/bot.js [leg|all] [seed] [--upgrades] [--no-grapple] [--no-brake] [--replays FILE]`
+    is a random-shooting receding-horizon planner (clones the sim, rolls 140 random action scripts 110 frames ahead,
+    plays the best one's first 14). Last run: legs 1-5 won in 22 / 31 / 35 / 26 / 54 s of game time (pars 45 / 65 /
+    70 / 60 / 90), 0 falls, with and without upgrades (all three: 19 / 30 / 34 / 22 / 49 s); `--no-grapple` fails **all
+    five** legs (8-9 falls each; leg 4's spans had to be widened to 700+ px to get there); a bot is not a human, so pars
+    are generous. What it caught, so don't reintroduce
+    them: (1) **no air drag** let a swing's 900 px/s carry forever (leg 1 took 12 s) → `excessDrag` bleeds speed above
+    a run and `swingMax` is 760; (2) `probeGround()` snapped a falling courier to the floor with zero impact, so
+    **nothing ever shattered and fall damage never applied** → the probe only runs for a resting or slow courier and
+    fast falls must land through `moveY`; (3) the spatial-query stamp (`QID`) must be **module-global** (it is
+    written onto the shared level surfaces, so per-World counters skipped surfaces when several worlds were live);
+    (4) a 300 px skylight could simply be double-jumped over (now 440 px + a skybridge); (5) a slide only carries
+    ~100 px so a 240 px tunnel stranded you (crawl, above); (6) wall-kicking (above). `test/night-shift-courier.test.js`
+    (40 tests) covers every mechanic and **replays the bot's recorded wins** (`test/night-shift-replays.json`,
+    run-length encoded inputs, ~11 KB) so any physics or level change that breaks a leg fails CI. **After touching
+    `TUNE`, a level or the sim, regenerate them**: `echo '{}' > test/night-shift-replays.json && for L in 1 2 3 4 5; do
+    node experiments/night-shift-bot/bot.js $L 1 --quiet --replays test/night-shift-replays.json; done` (~20 s).
+  - **View.** 2D canvas + a DOM HUD and screens (`#ns-root`, `<style id="ns-style">`), no assets: every sprite is
+    drawn from primitives, sound is WebAudio-synthesised (`Sfx`, created on the first input; mute chip), a skyline is
+    pre-rendered per palette (5 palettes, one mood per leg) and parallaxed, buildings draw windows only inside the
+    view, glass/vents/winds/gates/chutes have their own `draw*`. The camera leads the courier's velocity and, while
+    tethered, frames the courier and the ring together. The field of view is ≥ 860×500 world px (≥ 640 wide on a
+    portrait phone, with the toast and progress bar moved clear of the touch buttons). Flow: title (practice any
+    unlocked leg, no upgrades) → briefing → play → result (stars + tip breakdown) → waystation → … → "Shift complete".
+    Persistence: `night-shift-courier-best` `{score}` (only full runs from leg 1 set it), `-progress`
+    `{unlocked, stars}`, `-mute`. `launchNightShiftCourier({leg?, upgrades?})` (leg is 1-based and skips the title);
+    `window.nightShiftCourierGame` is `{root, game, destroy()}` (a plain `destroy()`); `.game.world` is the live sim
+    `World`, `.game.tick()` runs one 1/60 of logic, `.game.frame(dt)` renders, so headless checks can drive it without
+    waiting on real time (replay a bot log into `game.world`, then call `tick()` once to trigger the win screen).
 - **Hourglass Smash** (`games/hourglass-smash/`, launcher `src/hourglass-smash.js`) — drag back, let go, and
   fling a heavy red cube at a stack of cubes built as an **hourglass**; the coral two-cube **neck** is the
   keystone, and knocking it out drops the whole top bulb onto the bottom half. Score = hourglass cubes
@@ -1488,13 +1568,16 @@ src/paper-airplane.js  Paper Airplane flick game (Phaser); window.launchPaperAir
 src/paper-airplane/    levels.js (10 levels' data, UMD), doodle.js (hand-drawn line/shape/paper helpers), marquee.svg (Featured card art), sfx/ (20 CC0 mp3s + CREDITS.md)
 experiments/aurora-barrage-art/  Meshy text-to-image gen.py + bake.py (trim/resize, seamless nebula loop), prompts and task ids
 experiments/aurora-barrage-balance/  bot.js: danger-field bot that plays the real sim at several skill levels (survival, level by minute, boss times)
+experiments/night-shift-bot/  bot.js: random-shooting planner that plays the real sim (proves legs winnable, ablations, records test replays)
 experiments/paper-airplane/  check-levels.js / check-preview.js / explore-level.js / search-level.js: level lint, physics sweeps, preview exactness, design aids (see Paper Airplane entry)
 src/hollow-moon/        Meshy hero + boss GLBs and per-clip animation GLBs
 src/hallway-combat.js   Hall of Blows diorama hallway combat, view/HUD (three.js); window.launchHallwayCombat()
 src/hallway-combat/sim.js  Hall of Blows combat simulation (pure, also require()-able from Node)
+src/night-shift-courier.js  Night Shift Courier action platformer view/HUD/screens (canvas); window.launchNightShiftCourier({leg?})
+src/night-shift-courier/  levels.js (leg builder + the five legs, UMD) and sim.js (pure rules, UMD, unit-tested)
 src/hourglass-smash.js  Hourglass Smash launcher (iframes games/hourglass-smash/); window.launchHourglassSmash()
 games/hourglass-smash/  Hourglass Smash: Go + Ebitengine -> WebAssembly (sim/ physics+tests, main.go view, index.html loader; main.wasm built in CI)
-test/                  Node unit tests (node --test test/); not deployed
+test/                  Node unit tests (node --test test/*.test.js); night-shift-replays.json holds the bot's recorded wins; not deployed
 museum/                Ashen Spire (Godot/WASM export); served at /museum/
 vendor/phaser.min.js   Phaser 4.1.0 (vendored)
 vendor/three.module.min.js  three.js r160 ES module (vendored; imported on demand)
@@ -1643,7 +1726,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
   style="--a:#…;--b:#…">Name<small>tagline</small></button>`. **Adding a game =
   one tile in the right shelf** (pick two gradient colours, keep the `btn-…` id
   the click handler binds to) plus the usual launcher/teardown wiring below.
-  The Arcade and Action & RPG tiles (11 so far) are `tile tile--art` with `--img:url(src/menu-art/<game>.webp)`:
+  The Arcade and Action & RPG tiles (12 so far) are `tile tile--art` with `--img:url(src/menu-art/<game>.webp)`:
   560x300 WebP stills (1-7 KB each) captured from real play in headless
   Chromium (autopilots for Flappy / Cosmic Dash, a held aim for Arrow Rush, a
   pulled-back throw on Paper Airplane's Pinball Desk, the Slopeman HUD hidden;
@@ -1667,7 +1750,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
   `launchGloomHollow3D`, `launchAuroraBarrage`, `launchBarkQuest`, `launchSlopeman`, `launchNovaMerge`,
   `launchPlanetaryTycoon`, `launchGreenlit`, `launchTheButton`, `launchChibiCrawl`,
   `launchTinyHaulers`, `launchHollowMoon`, `launchHallwayCombat`, `launchCeaseDesist`,
-  `launchHourglassSmash`);
+  `launchHourglassSmash`, `launchNightShiftCourier`);
   the menu buttons
   call these to
   create the chosen game (once) into `#game-container`, and
@@ -1675,12 +1758,12 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
   `aviansGame` / `starCatcherGame` / `arrowGame` / `cosmicDashGame` /
   `gloomGame` / `gloom3DGame` / `auroraBarrageGame` / `barkQuestGame` / `indieGrindGame` /
   `slopemanGame` / `novaMergeGame` / `tycoonGame` / `greenlitGame` / `theButtonGame` /
-  `chibiCrawlGame` / `tinyHaulersGame` / `hollowMoonGame` / `hallwayCombatGame` / `ceaseDesistGame` / `hourglassSmashGame`) and
+  `chibiCrawlGame` / `tinyHaulersGame` / `hollowMoonGame` / `hallwayCombatGame` / `ceaseDesistGame` / `hourglassSmashGame` / `nightShiftCourierGame`) and
   re-shows the menu. (Gloom Hollow 3D opens on its own mode picker first;
   see its entry above.) All of those are Phaser
   instances torn down with `destroy(true)` except `gloom3DGame`,
   `indieGrindGame`, `slopemanGame`, `greenlitGame`, `theButtonGame`,
-  `chibiCrawlGame`, `tinyHaulersGame`, `hollowMoonGame`, `hallwayCombatGame`, `ceaseDesistGame` and `hourglassSmashGame`, whose handles take a plain `destroy()`.
+  `chibiCrawlGame`, `tinyHaulersGame`, `hollowMoonGame`, `hallwayCombatGame`, `ceaseDesistGame`, `hourglassSmashGame` and `nightShiftCourierGame`, whose handles take a plain `destroy()`.
 - **Adding a game** = a new `src/<game>.js` that exposes `window.launch<Game>()`
   and stores its instance on a `window.*Game` global, a menu button + click
   handler in `index.html`, and a matching teardown line in `returnToMenu()`. The
@@ -1718,7 +1801,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
 
 - `node --check src/game.js` (syntax) and, for workflow edits,
   validate the YAML.
-- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Hall of Blows' sim and Cease & Desist's model; the bare `node --test test/` form fails on Node 22).
+- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Hall of Blows' sim, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
 - If you touched `games/hourglass-smash/`: `cd games/hourglass-smash && go vet ./sim && go test ./sim` (and rebuild the wasm per its entry to check it still compiles for `js/wasm`).
 - Prefer a quick headless render to confirm no runtime errors when you touch
   `src/game.js`.

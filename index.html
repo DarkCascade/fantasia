@@ -662,6 +662,10 @@
               Gloom Hollow 3D
               <small>Arena waves and Dungeon Dive</small>
             </button>
+            <button id="btn-nightshift" class="tile tile--art" type="button" style="--img:url(src/menu-art/nightshiftcourier.webp);--a:#ff5a6e;--b:#1a2a6a">
+              Night Shift Courier
+              <small>Grapple across rooftops, deliver on the fly</small>
+            </button>
             <button id="btn-hollowmoon" class="tile tile--art" type="button" style="--img:url(src/menu-art/hollowmoon.webp);--a:#3f5fa8;--b:#141d4a">
               Hollow Moon
               <small>One duel on a moonlit hill</small>
@@ -765,6 +769,10 @@
   <script src="src/paper-airplane/doodle.js"></script>
   <script src="src/paper-airplane.js"></script>
   <script src="src/hourglass-smash.js"></script>
+  <!-- Night Shift Courier: course data + the pure sim (unit-tested under Node), then the canvas view. -->
+  <script src="src/night-shift-courier/levels.js"></script>
+  <script src="src/night-shift-courier/sim.js"></script>
+  <script src="src/night-shift-courier.js"></script>
   <script>
     // Wire up the Fantasia selector. Each game's Phaser instance is created on
     // demand when its button is pressed, so the menu is always shown first.
@@ -885,6 +893,11 @@
         if (typeof window.launchHourglassSmash === "function") window.launchHourglassSmash();
       });
 
+      document.getElementById("btn-nightshift").addEventListener("click", function () {
+        hideMenu();
+        if (typeof window.launchNightShiftCourier === "function") window.launchNightShiftCourier();
+      });
+
       document.getElementById("btn-hollowmoon").addEventListener("click", function () {
         hideMenu();
         if (typeof window.launchHollowMoon === "function") window.launchHollowMoon();
@@ -920,6 +933,7 @@
           if (window.greenlitGame) { try { window.greenlitGame.destroy(); } catch (e) {} window.greenlitGame = null; }
           if (window.tinyHaulersGame) { try { window.tinyHaulersGame.destroy(); } catch (e) {} window.tinyHaulersGame = null; }
           if (window.hallwayCombatGame) { try { window.hallwayCombatGame.destroy(); } catch (e) {} window.hallwayCombatGame = null; }
+          if (window.nightShiftCourierGame) { try { window.nightShiftCourierGame.destroy(); } catch (e) {} window.nightShiftCourierGame = null; }
           if (window.hollowMoonGame) { try { window.hollowMoonGame.destroy(); } catch (e) {} window.hollowMoonGame = null; }
           // Hourglass Smash is a Go/WebAssembly game in an iframe; destroy() removes it.
           if (window.hourglassSmashGame) { try { window.hourglassSmashGame.destroy(); } catch (e) {} window.hourglassSmashGame = null; }
