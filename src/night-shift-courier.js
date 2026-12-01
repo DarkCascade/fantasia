@@ -10,9 +10,15 @@
  * synthesised sound and runs the title / briefing / waystation screens. Every
  * sprite is drawn from primitives at runtime (no image assets).
  *
- * window.launchNightShiftCourier({leg?, upgrades?}) builds it (leg is 1-based
- * and skips the title). window.nightShiftCourierGame is the handle; its
- * destroy() takes no arguments. `.game.world` is the live sim World.
+ * A second, separate set of levels, "Grapple Rush" (prototype 3D), lives beside
+ * the campaign: rules in src/night-shift-courier/rush.js, perspective renderer in
+ * rush-view.js; this file only routes input / screens / sound for it (`kind` ===
+ * "rush", see rushFrame()).
+ *
+ * window.launchNightShiftCourier({leg?, upgrades?, rush?}) builds it (leg and
+ * rush are 1-based and skip the title). window.nightShiftCourierGame is the
+ * handle; its destroy() takes no arguments. `.game.world` is the live sim World
+ * (`.game.rush.world` for a Grapple Rush level).
  */
 (function () {
   "use strict";
@@ -21,10 +27,14 @@
   const Levels = window.NightShiftLevels;
   if (!Sim || !Levels) return;
   const { World, Campaign, TUNE, CARGO, UPGRADES } = Sim;
+  const Rush = window.NightShiftRush || null;
+  const RushView = window.NightShiftRushView ? window.NightShiftRushView.RushView : null;
+  const hasRush = !!(Rush && RushView);
 
   const KEY_BEST = "night-shift-courier-best";
   const KEY_PROG = "night-shift-courier-progress";
   const KEY_MUTE = "night-shift-courier-mute";
+  const KEY_RUSH = "night-shift-courier-rush";
   const MIN_W = 860;
   const MIN_H = 500;
   const STEP = 1 / 60;
@@ -177,6 +187,15 @@
         case "fail": [330, 262, 196].forEach((f, i) => this.tone(f, 0.35, "sawtooth", 0.12, 0.8, i * 0.16)); break;
         case "buy": this.tone(700, 0.08, "square", 0.1); this.tone(1050, 0.16, "triangle", 0.14, 1, 0.08); break;
         case "ui": this.tone(540, 0.05, "square", 0.05); break;
+        case "rushPrompt": this.tone(880, 0.05, "square", 0.04); break;
+        case "rushHit": {
+          const n = a || 0; // 0 OK, 1 GOOD, 2 PERFECT
+          this.tone(520 + n * 160, 0.1, "triangle", 0.14, 1.4);
+          this.tone(780 + n * 240, 0.16, "triangle", 0.12, 1.3, 0.07);
+          if (n === 2) this.tone(1560, 0.24, "sine", 0.1, 1.2, 0.14);
+          break;
+        }
+        case "rushCrash": this.noise(0.45, 0.32, 150); this.tone(70, 0.4, "sawtooth", 0.2, 0.4); break;
         default: break;
       }
     }
@@ -216,6 +235,16 @@
 #ns-root .ns-tb[data-act=jump]{right:16px;bottom:22px;width:92px;height:92px;font-size:15px}
 #ns-root .ns-tb[data-act=brake]{right:116px;bottom:18px;width:60px;height:60px;font-size:12px}
 #ns-root .ns-tb[data-act=toss]{right:122px;bottom:86px;width:60px;height:60px;font-size:12px}
+#ns-root .ns-rushpad{position:absolute;left:0;right:0;bottom:14px;display:none;justify-content:center;gap:14px;pointer-events:none}
+#ns-root.ns-rushmode.ns-touchmode .ns-rushpad{display:flex}
+@media (pointer:coarse){#ns-root.ns-rushmode .ns-rushpad{display:flex}}
+#ns-root .ns-rb{pointer-events:auto;touch-action:none;width:86px;height:86px;border-radius:18px;display:flex;align-items:center;justify-content:center;font:900 34px system-ui,sans-serif;color:#e8f0ff;background:#0d1a3acc;border:2px solid #4a6bb5;opacity:.85}
+#ns-root .ns-rb.down{background:#2f55b0;opacity:1}
+#ns-root.ns-rushmode .ns-cargo,#ns-root.ns-rushmode .ns-touch{display:none}
+#ns-root.ns-rushmode .ns-toast{bottom:3%}
+#ns-root.ns-rushmode.ns-touchmode .ns-toast,#ns-root.ns-rushmode.ns-portrait .ns-toast{bottom:auto;top:62px}
+@media (pointer:coarse){#ns-root.ns-rushmode .ns-toast{bottom:auto;top:62px}}
+#ns-root .ns-kbd{display:inline-block;min-width:22px;padding:1px 6px;margin:0 1px;border-radius:6px;background:#e9efff;color:#0d1428;font:800 13px ui-monospace,Menlo,monospace;box-shadow:0 2px 0 #7889b3}
 #ns-root .ns-screen{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:14px;background:radial-gradient(ellipse at 50% 30%,#10204acc,#03050dee);overflow:auto;z-index:5}
 #ns-root .ns-screen.on{display:flex}
 #ns-root .ns-panel{width:min(94vw,640px);max-height:100%;overflow:auto;text-align:center;background:#0a1226f2;border:1px solid #3c5a99;border-radius:18px;padding:22px 22px 20px;box-shadow:0 0 60px #2a5bd855}
@@ -276,6 +305,11 @@
   <div class="ns-tb" data-act="toss">TOSS</div>
   <div class="ns-tb" data-act="jump">JUMP</div>
 </div>
+<div class="ns-rushpad">
+  <div class="ns-rb" data-lane="-1">A</div>
+  <div class="ns-rb" data-lane="0">W</div>
+  <div class="ns-rb" data-lane="1">D</div>
+</div>
 <div class="ns-screen"><div class="ns-panel"></div></div>
 `;
 
@@ -298,6 +332,9 @@
       this.camp = null;
       this.world = null;
       this.mode = "title"; // title | brief | play | pause | result | shop | fail | final
+      this.kind = "leg"; // "leg" (the campaign) | "rush" (Grapple Rush, the 3D prototype set)
+      this.rush = null; // { index, level, world, view } while kind === "rush"
+      this.rushProg = load(KEY_RUSH, { best: {} });
       this.startLeg = 0;
       this.alive = true;
       this.keys = {};
@@ -324,7 +361,9 @@
       this.bind();
       this.resize();
       this.updateMuteChip();
-      if (opts.leg) {
+      if (opts.rush && hasRush) {
+        this.startRush(clamp((opts.rush | 0) - 1, 0, Rush.count() - 1), { direct: true });
+      } else if (opts.leg) {
         this.startCampaign(clamp((opts.leg | 0) - 1, 0, Levels.count() - 1), { upgrades: opts.upgrades, direct: true });
       } else {
         this.showTitle();
@@ -363,6 +402,21 @@
         this.sfx.ensure();
         if (b.dataset.act) this.chip(b.dataset.act);
         else if (b.dataset.do) this.panelDo(b.dataset.do, b.dataset.arg);
+      });
+      // Grapple Rush lane pad (touch / mouse): one tap = one key press.
+      this.root.querySelectorAll(".ns-rb").forEach((el) => {
+        el.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.pointerType === "touch") this.root.classList.add("ns-touchmode");
+          this.sfx.ensure();
+          el.classList.add("down");
+          this.rushPress(+el.dataset.lane);
+        });
+        const up = () => el.classList.remove("down");
+        el.addEventListener("pointerup", up);
+        el.addEventListener("pointercancel", up);
+        el.addEventListener("pointerleave", up);
       });
       // Touch buttons (hold semantics).
       this.root.querySelectorAll(".ns-tb").forEach((el) => {
@@ -448,6 +502,15 @@
         return;
       }
       this.sfx.ensure();
+      if (this.kind === "rush") {
+        const lane = k === "a" || k === "A" || k === "ArrowLeft" ? -1 : k === "w" || k === "W" || k === "ArrowUp" ? 0 : k === "d" || k === "D" || k === "ArrowRight" ? 1 : null;
+        if (lane !== null) {
+          e.preventDefault();
+          if (!e.repeat) this.rushPress(lane);
+        } else if (k === "Escape" || k === "p" || k === "P") this.pause();
+        else if (k === "r" || k === "R") this.beginRush();
+        return;
+      }
       if (k === " " || k === "ArrowUp" || k === "w" || k === "W") {
         e.preventDefault();
         if (!e.repeat && !this.keys.jump) {
@@ -479,6 +542,7 @@
     }
     keyUp(e) {
       const k = e.key;
+      if (this.kind === "rush") return;
       if (k === " " || k === "ArrowUp" || k === "w" || k === "W") {
         this.keys.jump = false;
         this.doJump(false);
@@ -569,7 +633,7 @@
       this.screen(`<h2>Paused</h2><p class="ns-sub">Take a breath. The parcels will keep.</p>
         <div class="ns-row"><button class="ns-btn" data-primary data-do="resume">Resume</button>
         <button class="ns-btn alt" data-do="restart">Restart leg</button>
-        <button class="ns-btn alt" data-do="quit">Quit to title</button></div>` + this.controlsHtml());
+        <button class="ns-btn alt" data-do="quit">Quit to title</button></div>` + (this.kind === "rush" ? this.rushControlsHtml() : this.controlsHtml()));
     }
     resume() {
       if (this.mode !== "pause") return;
@@ -583,11 +647,14 @@
       this.panel.innerHTML = html;
       this.screenEl.classList.add("on");
       this.panel.scrollTop = 0;
-      this.root.querySelector(".ns-hud").style.visibility = this.mode === "play" || this.mode === "pause" ? "visible" : "hidden";
+      const live = this.mode === "play" || this.mode === "pause";
+      this.root.querySelector(".ns-hud").style.visibility = live ? "visible" : "hidden";
+      this.root.querySelector(".ns-rushpad").style.visibility = live ? "visible" : "hidden";
     }
     hideScreen() {
       this.screenEl.classList.remove("on");
       this.root.querySelector(".ns-hud").style.visibility = "visible";
+      this.root.querySelector(".ns-rushpad").style.visibility = "visible";
     }
 
     controlsHtml() {
@@ -603,6 +670,9 @@
 
     showTitle() {
       this.mode = "title";
+      this.kind = "leg";
+      this.rush = null;
+      this.root.classList.remove("ns-rushmode");
       this.world = null;
       const unlocked = clamp(this.prog.unlocked, 0, Levels.count() - 1);
       let legs = "";
@@ -616,6 +686,7 @@
         <div class="ns-row"><button class="ns-btn" data-primary data-do="start">Start the shift</button></div>
         <div class="ns-best">Practice a leg (no upgrades)</div>
         <div class="ns-legs">${legs}</div>
+        ${this.rushTitleHtml()}
         ${this.controlsHtml()}
         <div class="ns-best">${this.best.score ? "Best shift: $" + this.best.score : "No shifts on record yet"}</div>
         <div class="ns-row"><button class="ns-btn alt" data-do="exit">&#9666; Fantasia menu</button></div>`);
@@ -729,8 +800,8 @@
         case "leg": this.startCampaign(+arg); break;
         case "go": this.beginLeg(); break;
         case "resume": this.resume(); break;
-        case "restart": this.beginLeg(); break;
-        case "retry": this.beginLeg(); break;
+        case "restart": this.kind === "rush" ? this.beginRush() : this.beginLeg(); break;
+        case "retry": this.kind === "rush" ? this.beginRush() : this.beginLeg(); break;
         case "quit": this.showTitle(); break;
         case "exit": if (typeof window.returnToMenu === "function") window.returnToMenu(); break;
         case "shop": this.showShop(); break;
@@ -742,11 +813,214 @@
           }
           break;
         case "next": this.showBrief(); break;
+        case "rush": this.startRush(+arg); break;
+        case "rushgo": this.beginRush(); break;
         default: break;
       }
     }
 
-    /* ---------- a leg ---------- */
+/* ====================================================================== */
+    /*  Grapple Rush (prototype 3D set)                                        */
+    /* ====================================================================== */
+
+    rushControlsHtml() {
+      return `<div class="ns-keys">
+        <b><span class="ns-kbd">A</span></b><span>Ring on your <i>left</i></span>
+        <b><span class="ns-kbd">W</span></b><span>Ring <i>in line</i> with you</span>
+        <b><span class="ns-kbd">D</span></b><span>Ring on your <i>right</i></span>
+        <b>The shrinking ring</b><span>Time left. Hit the key before it closes on the ring; later = a better rating.</span>
+        <b>Wrong key · too slow</b><span>You crash into a building.</span>
+      </div>`;
+    }
+
+    rushTitleHtml() {
+      if (!hasRush) return "";
+      let btns = "";
+      for (let i = 0; i < Rush.count(); i++) {
+        const b = this.rushProg.best[i];
+        btns += `<button data-do="rush" data-arg="${i}" title="${esc(Rush.build(i).title)}">${i + 1}${b ? " " + "&#9733;".repeat(b.stars) : ""}</button>`;
+      }
+      return `<div class="ns-best" style="margin-top:12px">Prototype &middot; <b style="color:#ffe08a">Grapple Rush</b> (3D): swing on every ring, keys A / W / D</div>
+        <div class="ns-legs">${btns}</div>`;
+    }
+
+    startRush(index, o) {
+      o = o || {};
+      const level = Rush.build(index);
+      this.kind = "rush";
+      this.rush = { index, level, world: null, view: new RushView(), best: this.rushProg.best[index] || null };
+      this.world = null;
+      this.root.classList.add("ns-rushmode");
+      if (o.direct) this.beginRush();
+      else this.showRushBrief();
+    }
+
+    showRushBrief() {
+      this.mode = "brief";
+      const R = this.rush;
+      const L = R.level;
+      this.screen(`
+        <div class="ns-best">GRAPPLE RUSH &middot; PROTOTYPE &middot; ${R.index + 1} OF ${Rush.count()}</div>
+        <h2>${esc(L.title)}</h2>
+        <p class="ns-sub">${esc(L.subtitle)}</p>
+        <p class="ns-sub"><b style="color:#ffe08a">Rings:</b> ${L.rings} &nbsp; <b style="color:#ffe08a">Par:</b> ${fmtTime(L.par)}${R.best ? " &nbsp; <b style=\"color:#7dffb0\">Best:</b> " + R.best.score : ""}</p>
+        ${this.rushControlsHtml()}
+        <div class="ns-row"><button class="ns-btn" data-primary data-do="rushgo">Clock in</button>
+        <button class="ns-btn alt" data-do="quit">Title</button></div>`);
+    }
+
+    beginRush() {
+      const R = this.rush;
+      if (!R) return;
+      R.world = new Rush.RushWorld(R.level);
+      R.view = new RushView();
+      R.view.reset(R.world);
+      R.best = this.rushProg.best[R.index] || null;
+      this.kind = "rush";
+      this.mode = "play";
+      this.acc = 0;
+      this.keys = {};
+      this.rushHudLast = {};
+      this.root.classList.add("ns-rushmode");
+      this.root.querySelector(".ns-legname").textContent = "Grapple Rush " + (R.index + 1) + " · " + R.level.title;
+      this.hideScreen();
+      this.toast(this.isTouch() ? "Tap A / W / D when the key appears on a ring" : "A = ring on your left · W = in line · D = on your right", 4);
+      this.last = performance.now();
+    }
+
+    rushPress(lane) {
+      const R = this.rush;
+      if (this.kind !== "rush" || this.mode !== "play" || !R || !R.world) return;
+      R.world.press(lane);
+    }
+
+    rushFrame(dt) {
+      const R = this.rush;
+      const w = R.world;
+      if (w && this.mode === "play") {
+        this.acc += dt;
+        let n = 0;
+        while (this.acc >= STEP && n < 6) {
+          this.rushTick();
+          this.acc -= STEP;
+          n++;
+        }
+        if (n === 6) this.acc = 0;
+      }
+      this.updateToast(dt);
+      if (!w) return;
+      R.view.update(dt, w);
+      const ctx = this.ctx;
+      ctx.setTransform(this.dpr * this.s, 0, 0, this.dpr * this.s, 0, 0);
+      const pal = PALETTES[R.level.palette % PALETTES.length];
+      R.view.draw(ctx, w, this.vw, this.vh, pal);
+      this.rushHud();
+    }
+
+    /** One 1/60 s of Grapple Rush logic (also what headless tests drive). */
+    rushTick() {
+      const R = this.rush;
+      const w = R.world;
+      w.step(STEP);
+      for (const e of w.drainEvents()) this.rushEvent(e);
+      const ph = w.d.phase;
+      if (ph === "won" && this.mode === "play") this.rushWon();
+      else if (ph === "failed" && this.mode === "play") this.rushFailed();
+    }
+
+    rushEvent(e) {
+      const R = this.rush;
+      R.view.event(e);
+      switch (e.t) {
+        case "spawn": break;
+        case "prompt": this.sfx.play("rushPrompt"); break;
+        case "hit": this.sfx.play("rushHit", e.rating === "perfect" ? 2 : e.rating === "good" ? 1 : 0); break;
+        case "swing": this.sfx.play("grapple"); break;
+        case "arc": this.sfx.play("reel"); break;
+        case "release": this.sfx.play("release"); break;
+        case "wrong": this.sfx.play("whiff"); break;
+        case "miss": this.sfx.play("whiff"); break;
+        case "crash": this.sfx.play("rushCrash"); this.sfx.play("glass"); break;
+        default: break;
+      }
+    }
+
+    rushWon() {
+      const R = this.rush;
+      const res = R.world.d.result;
+      this.mode = "result-wait";
+      this.sfx.play("win");
+      const prev = this.rushProg.best[R.index];
+      const best = { score: Math.max(prev ? prev.score : 0, res.score), stars: Math.max(prev ? prev.stars : 0, res.stars) };
+      res.newBest = !prev || res.score > prev.score;
+      this.rushProg.best[R.index] = best;
+      save(KEY_RUSH, this.rushProg);
+      setTimeout(() => {
+        if (this.dead || this.mode !== "result-wait") return;
+        this.showRushResult(res);
+      }, 700);
+    }
+
+    rushFailed() {
+      this.mode = "fail-wait";
+      this.sfx.play("fail");
+      setTimeout(() => {
+        if (this.dead || this.mode !== "fail-wait") return;
+        this.showRushFail();
+      }, 150);
+    }
+
+    showRushResult(res) {
+      this.mode = "result";
+      const R = this.rush;
+      const stars = [1, 2, 3].map((i) => `<span class="${i <= res.stars ? "" : "off"}">&#9733;</span>`).join("");
+      const next = R.index + 1 < Rush.count();
+      this.screen(`
+        <h2>${esc(R.level.title)}: through</h2>
+        <div class="ns-stars">${stars}</div>
+        <table class="ns-tbl">
+          <tr><td>PERFECT</td><td>${res.perfect}</td></tr>
+          <tr><td>GOOD</td><td>${res.good}</td></tr>
+          <tr><td>OK</td><td>${res.ok}</td></tr>
+          <tr><td>Best streak</td><td>${res.bestStreak}</td></tr>
+          <tr><td>Time ${fmtTime(res.time)} (par ${fmtTime(res.par)})</td><td></td></tr>
+          <tr class="tot"><td>Score${res.newBest ? " &#9733; new best" : ""}</td><td>${res.score}</td></tr>
+        </table>
+        <div class="ns-row">${next ? '<button class="ns-btn" data-primary data-do="rush" data-arg="' + (R.index + 1) + '">Next: ' + esc(Rush.build(R.index + 1).title) + "</button>" : ""}
+        <button class="ns-btn ${next ? "alt" : ""}" ${next ? "" : "data-primary"} data-do="retry">Again</button>
+        <button class="ns-btn alt" data-do="quit">Title</button></div>`);
+    }
+
+    showRushFail() {
+      this.mode = "fail";
+      const R = this.rush;
+      const d = R.world.d;
+      const why = d.failReason === "wrong" ? "Wrong key: the tether went somewhere else and so did he." : "Too slow: the ring went past and so did the street.";
+      this.screen(`
+        <h2>Splat</h2>
+        <p class="ns-sub">${why}<br>${d.idx} of ${R.level.rings} rings cleared &middot; score ${d.score}</p>
+        <div class="ns-row"><button class="ns-btn" data-primary data-do="retry">Try again</button>
+        <button class="ns-btn alt" data-do="quit">Title</button></div>`);
+    }
+
+    rushHud() {
+      const R = this.rush;
+      const d = R.world.d;
+      const last = this.rushHudLast || (this.rushHudLast = {});
+      const n = Math.min(d.idx + (d.ring ? 1 : 0), R.level.rings);
+      const tm = "Ring " + n + " / " + R.level.rings;
+      if (last.tm !== tm) {
+        this.root.querySelector(".ns-time").textContent = tm;
+        last.tm = tm;
+      }
+      const sc = String(d.score);
+      if (last.sc !== sc) {
+        this.root.querySelector(".ns-tips").textContent = sc;
+        last.sc = sc;
+      }
+    }
+
+        /* ---------- a leg ---------- */
 
     beginLeg() {
       this.world = this.camp.newWorld();
@@ -789,6 +1063,7 @@
 
     frame(dt) {
       this.frameCount++;
+      if (this.kind === "rush" && this.rush) return this.rushFrame(dt);
       if (this.world && this.mode === "play") {
         this.acc += dt;
         let n = 0;
@@ -1020,6 +1295,9 @@
       }
       if (this.cam.shake > 0) this.cam.shake = Math.max(0, this.cam.shake - dt * 30);
       if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.5);
+      this.updateToast(dt);
+    }
+    updateToast(dt) {
       if (this.toastT > 0) {
         this.toastT -= dt;
         if (this.toastT <= 0) this.toastEl.classList.remove("on");

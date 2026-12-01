@@ -1334,6 +1334,37 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     `window.nightShiftCourierGame` is `{root, game, destroy()}` (a plain `destroy()`); `.game.world` is the live sim
     `World`, `.game.tick()` runs one 1/60 of logic, `.game.frame(dt)` renders, so headless checks can drive it without
     waiting on real time (replay a bot log into `game.world`, then call `tick()` once to trigger the win screen).
+  - **Grapple Rush (prototype 3D set)** — a *separate* set of four levels beside the five-leg campaign
+    (own row of buttons on the title screen, "Prototype · Grapple Rush", all open from the start; best
+    `{score, stars}` per level in `localStorage` `night-shift-courier-rush`). The courier never runs: he is
+    always on the tether. **One ring at a time comes down a street canyon toward the camera, in one of three
+    lanes relative to him: left = A, in line = W, right = D.** When the ring is close (`ratio <= 1`) its **key cap
+    appears beside it with a ring that shrinks onto the target** (the time left); the right key in time fires the
+    tether, he reels in if the ring is still far, swings a fixed-radius arc through it and is thrown forward, and the
+    **next ring appears the instant he swings**. A miss, or the wrong key while the prompt is up, **crashes him into
+    the building** on that ring's side (a centre-lane miss picks a side by ring index). Keys pressed before the
+    prompt are ignored (`TUNE.wrongKeyCrash` is the knob if wrong keys should be forgiven). Later press = better
+    rating (`ratio <= 0.25` PERFECT x1.5, `<= 0.6` GOOD x1.2, else OK), +10% per streak step up to +100%; stars: clear
+    = 1, >=70% PERFECT+GOOD = 2, >=50% PERFECT = 3.
+    - **Split.** `src/night-shift-courier/rush.js` is pure (UMD: `window.NightShiftRush` / `module.exports`;
+      `RushWorld.step(dt)` at 1/60, `press(lane)` with -1/0/1, `promptUp()`, `drainEvents()`: `spawn/prompt/hit/swing/
+      arc/release/wrong/miss/crash/failed/won`), `rush-view.js` is a small **perspective renderer on the 2D canvas**
+      (`window.NightShiftRushView.RushView`: pinhole projection, flush facades at `x = +/- streetHalf` drawn as projected
+      quads with window paths per facade, rings as screen circles, key cap + shrinking ring in `drawPrompt`, back-view
+      courier from primitives, crash debris/scar, no assets), and `night-shift-courier.js` only routes it (`kind ===
+      "rush"`, `startRush/beginRush/rushFrame/rushTick/rushEvent`, brief / result / fail screens, an A / W / D pad for
+      touch). `test/night-shift-rush.test.js` (12 tests) covers lanes, the prompt window length, early/wrong/missed
+      presses, the swing staying above the street and inside the canyon for a press at any point of the window, and a
+      perfect bot clearing every level.
+    - **Geometry notes.** Rings are fixed in the world; the courier advances in z (`speed`) and the camera follows, so
+      "rings come toward the camera" is just that. Each ring spawns at `endZ + deadDist + speed * (win + lead)`, so its
+      prompt opens `lead` seconds after the previous swing ends and lasts `win` seconds (shrinks per ring, `LEVELS` in
+      rush.js). A press farther than `swingEntry` ahead first **reels in** (`reelSpeed`) so the pendulum radius stays
+      <= ~11 and the arc's bottom never nears the street; the arc is symmetric, so he leaves it at the height he
+      entered. Camera pulls back and pans onto him on a crash (at the wall he would otherwise be off-screen).
+    - **Run it.** `launchNightShiftCourier({rush: 2})` (1-based) skips the title. Headless: set `game.mode = "hold"`,
+      then `game.rushTick()` + `game.rush.view.update(1/60, game.rush.world)` to step and `game.rushFrame(0.016)` to
+      draw; `game.rush.world.press(lane)` presses a key (`game.rushPress` needs `mode === "play"`).
 - **Hourglass Smash** (`games/hourglass-smash/`, launcher `src/hourglass-smash.js`) — drag back, let go, and
   fling a heavy red cube at a stack of cubes built as an **hourglass**; the coral two-cube **neck** is the
   keystone, and knocking it out drops the whole top bulb onto the bottom half. Score = hourglass cubes
@@ -1575,6 +1606,7 @@ src/hallway-combat.js   Hall of Blows diorama hallway combat, view/HUD (three.js
 src/hallway-combat/sim.js  Hall of Blows combat simulation (pure, also require()-able from Node)
 src/night-shift-courier.js  Night Shift Courier action platformer view/HUD/screens (canvas); window.launchNightShiftCourier({leg?})
 src/night-shift-courier/  levels.js (leg builder + the five legs, UMD) and sim.js (pure rules, UMD, unit-tested)
+                       + rush.js (Grapple Rush: pure sim + 4 levels, UMD, unit-tested) and rush-view.js (its perspective canvas renderer)
 src/hourglass-smash.js  Hourglass Smash launcher (iframes games/hourglass-smash/); window.launchHourglassSmash()
 games/hourglass-smash/  Hourglass Smash: Go + Ebitengine -> WebAssembly (sim/ physics+tests, main.go view, index.html loader; main.wasm built in CI)
 test/                  Node unit tests (node --test test/*.test.js); night-shift-replays.json holds the bot's recorded wins; not deployed
@@ -1801,7 +1833,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
 
 - `node --check src/game.js` (syntax) and, for workflow edits,
   validate the YAML.
-- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Hall of Blows' sim, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
+- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Hall of Blows' sim, Cease & Desist's model and Night Shift Courier's sim + bot replays and Grapple Rush's sim; the bare `node --test test/` form fails on Node 22).
 - If you touched `games/hourglass-smash/`: `cd games/hourglass-smash && go vet ./sim && go test ./sim` (and rebuild the wasm per its entry to check it still compiles for `js/wasm`).
 - Prefer a quick headless render to confirm no runtime errors when you touch
   `src/game.js`.
