@@ -52,7 +52,7 @@ shoot the less time it costs, but the harder it is to be accurate. Fastest time 
    - **Miss** (no press, outside the window, or **the wrong key**): fall, respawn at the last checkpoint,
      **+time penalty** (start at +3 s, then tune).
 3. **Vault.** Space on the obstacle's beat. Perfect/Good as above. A missed vault is a **stumble**
-   (proposed: +1 s and the combo resets, no fall), so the two input types feel different.
+   (+1 s and the combo resets, no fall), so the two input types feel different.
 4. **Deliver.** At a drop point the world slows to ~0.15x and one or more targets appear.
    - **The level timer runs at real-time speed while you aim**, so a fast shot costs little and a slow
      one costs a lot. That trade is the delivery skill. (Cap the window at about 3 s real time, then the
@@ -184,8 +184,8 @@ per-level camera styles.
 - Rushing the delivery shot saves time (the timer runs at real-time speed while aiming).
 - The wrong lane key is a miss. A miss = fall + respawn + time penalty.
 - Name: Night Shift Courier. It replaces the old 2D version as the entry.
+- A missed vault is a stumble (+1 s, combo reset), not a fall.
 
 ## Still open
-1. Missed vault: stumble (+1 s, combo reset) as proposed, or fall like a missed grapple?
-2. Repo layout: a Vite project for the entry vs Fantasia's no-bundler style (decide on day 1), and whether
+1. Repo layout: a Vite project for the entry vs Fantasia's no-bundler style (decide on day 1), and whether
    the new version also replaces the old one in the Fantasia menu.
