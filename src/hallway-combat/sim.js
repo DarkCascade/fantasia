@@ -9,7 +9,9 @@
  *   walk  -> the knight strides down the hallway. The world scrolls past him
  *            (he never moves in x); once enough hallway has gone by an orc
  *            fades in far down the corridor, and the scroll carries it toward
- *            him until the two are inside melee reach of each other.
+ *            him until the two are inside melee reach of each other. Each
+ *            spawn rolls a monster `kind` from `cfg.enemyMix` (an orc or a
+ *            ghost skeleton); the opponent slot is always `world.orc`.
  *   fight -> both fighters run their OWN swing timers. A fighter swings only
  *            when its cooldown is up and the target is inside `range`; the
  *            swing is a fixed windup, the damage lands at `hitAt`, then a
@@ -50,6 +52,22 @@
       hitAt: 0.5,
       range: 1.9,
     },
+    // The ghost skeleton: frailer and quicker than the orc, about as dangerous
+    // per second (orc 8 dmg / 1.5s, skeleton 6.5 dmg / 1.2s) so the knight's
+    // "never near death" guarantee holds whichever turns up.
+    skeleton: {
+      name: "Ghost Skeleton",
+      maxHp: 55,
+      dmg: [4, 9],
+      interval: 1.2,
+      swingDur: 0.6,
+      hitAt: 0.36,
+      range: 1.9,
+    },
+    enemyMix: [
+      ["orc", 1],
+      ["skeleton", 1],
+    ], // [kind, weight] for each spawn
     knightX: -0.95, // fixed world x of the knight (the hallway scrolls instead)
     walkSpeed: 2.4, // hallway units per second
     spawnGap: 5.2, // how far down the hallway the orc fades in
@@ -71,9 +89,10 @@
     };
   }
 
-  function makeFighter(id, spec, x) {
+  function makeFighter(id, spec, x, kind) {
     return {
       id: id,
+      kind: kind || id, // enemies are always id "orc" (the one opponent slot); kind says which monster
       name: spec.name,
       maxHp: spec.maxHp,
       hp: spec.maxHp,
@@ -123,11 +142,25 @@
       return e;
     }
 
+    // Weighted pick from cfg.enemyMix (one rng draw per spawn).
+    rollKind() {
+      const mix = this.cfg.enemyMix || [["orc", 1]];
+      let total = 0;
+      for (const m of mix) total += m[1];
+      let r = this.rng() * total;
+      for (const m of mix) {
+        r -= m[1];
+        if (r < 0) return m[0];
+      }
+      return mix[mix.length - 1][0];
+    }
+
     spawnOrc() {
       const c = this.cfg;
-      this.orc = makeFighter("orc", c.orc, this.knight.x + c.spawnGap);
+      const kind = this.rollKind();
+      this.orc = makeFighter("orc", c[kind], this.knight.x + c.spawnGap, kind);
       this.orc.alpha = 0;
-      this.emit({ type: "spawn" });
+      this.emit({ type: "spawn", kind: kind, name: this.orc.name });
     }
 
     engage() {
@@ -199,7 +232,7 @@
       // to 0 (the test asserts it), so this floor is never what saves him.
       const floor = target.id === "knight" ? 1 : 0;
       target.hp = Math.max(floor, target.hp - dmg);
-      this.emit({ type: "hit", by: f.id, to: target.id, dmg: dmg, hp: target.hp });
+      this.emit({ type: "hit", by: f.id, to: target.id, kind: f.id === "orc" ? f.kind : null, dmg: dmg, hp: target.hp });
       if (target.id === "orc" && target.hp <= 0) this.killOrc(target, dmg);
     }
 
@@ -214,7 +247,7 @@
       const healed = Math.min(k.maxHp - k.hp, Math.round(k.maxHp * this.cfg.healOnKill));
       k.hp += healed;
       // x / dir / dmg tell the view where and how hard to throw the pieces
-      this.emit({ type: "death", kills: this.kills, x: o.x, dir: Math.sign(o.x - k.x) || 1, dmg: dmg });
+      this.emit({ type: "death", kills: this.kills, kind: o.kind, x: o.x, dir: Math.sign(o.x - k.x) || 1, dmg: dmg });
       if (healed > 0) this.emit({ type: "heal", amount: healed, hp: k.hp });
     }
 
