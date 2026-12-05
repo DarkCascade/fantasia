@@ -1289,6 +1289,23 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     shower ends. `prefers-reduced-motion` (`this.calm`) drops hit-stop, slow-mo, shake and the flash. The logic
     was split out of `frame()` so headless runs can drive it: `g.tick(dt)` (all logic, hit-stop/slow-mo applied)
     then `g.render()`. Soak-tested over 18 kills: scene children, geometries and textures stay flat.
+  - **The Ghost Skeleton** (second enemy, same slot). Each spawn rolls a monster `kind` from
+    `CONFIG.enemyMix` (`[["orc",1],["skeleton",1]]`; the opponent is still `world.orc` and events still say
+    `"orc"`, but `spawn`/`hit`/`death` events and the fighter carry `kind`). `CONFIG.skeleton`: 55 hp, 4-9 dmg,
+    1.2s swings, so frailer/quicker than the orc but about the same damage per second; the "knight never near
+    death" test covers a skeleton-only mix too. **Art is Meshy** (another exception to no-external-assets):
+    six text-to-3D bone pieces baked by `experiments/ghost-skeleton-art/bake.py` into one
+    `src/hallway-combat/skeleton/bones.glb` (README there has prompts, task ids, 120 credits, gotchas). The bake
+    cuts every piece into k-means **chunks** because the burst splits per mesh: ~42 meshes means ~42 flying
+    bones. `buildSkeleton()` parents them to the standard rig pivots (layout constants `SK_*` mirror the bake's),
+    so `pose()`, the ragdoll and the HUD are untouched. `ghostMat` is translucent teal-white with a fresnel rim
+    (`onBeforeCompile`), still on the `mats[]` contract (`baseEmissive` for the flash, `baseOpacity` so
+    `setRigAlpha` can fade it without going solid). The rig is built at the `spawn` event
+    (`setEnemyKind` swaps it, and retitles/recolours the bar); `blowUpOrc` builds the replacement of the same
+    kind. A ghost's pieces poof into **soul-light** instead of warm dust: cool motes that rise (negative
+    gravity), teal sparks and glow; gold still drops (the economy is unchanged). The GLB is optional and loaded
+    on demand (`ensureBones`, GLTFLoader via the page's import map): if it fails, or with `?foe=orc`, the mix
+    falls back to orcs only; `?foe=skeleton` forces ghosts (handy for screenshots).
   - **Next steps the user has in mind:** swap in Kenney models (the ragdoll needs nothing from the model except
     the same limb pivots and `mats[]`), then grow the game one step at a time.
     `window.hallwayCombatGame` is a handle whose `destroy()` takes no arguments; `.game` is the live `Hall`
@@ -1615,6 +1632,7 @@ src/hollow-moon/        Meshy hero + boss GLBs and per-clip animation GLBs
 src/hallway-combat.js   Riffle & Raid (was Hall of Blows) diorama hallway combat, view/HUD/death effects (three.js); window.launchHallwayCombat()
 src/hallway-combat/sim.js  Riffle & Raid combat simulation (pure, also require()-able from Node)
 src/hallway-combat/ragdoll.js  Riffle & Raid explosive-ragdoll integrator: launch, pin joints, burst, poof (pure, also require()-able from Node)
+src/hallway-combat/skeleton/  bones.glb: the Ghost Skeleton's Meshy bones, baked into chunks (art not drawn at runtime)
 src/night-shift-courier.js  Night Shift Courier action platformer view/HUD/screens (canvas); window.launchNightShiftCourier({leg?})
 src/night-shift-courier/  levels.js (leg builder + the five legs, UMD) and sim.js (pure rules, UMD, unit-tested)
 src/hourglass-smash.js  Hourglass Smash launcher (iframes games/hourglass-smash/); window.launchHourglassSmash()
@@ -1632,6 +1650,7 @@ experiments/chibi-level-art/  Meshy generate + bake pipeline and prop viewer for
 experiments/tiny-haulers-art/  Meshy concept->3D pipeline, prompts, task ids and model viewer for Tiny Haulers
 experiments/chibi-hero-art/  Chibi Crawl's rigged Meshy heroes: prompts, task ids, bake_hero.py (GLBs ship in src/chibi-crawl/heroes/)
 experiments/hollow-moon-art/  Hollow Moon's Meshy prompts, task ids, credit tally and bake.py
+experiments/ghost-skeleton-art/  Ghost Skeleton's Meshy prompts, task ids, gen.py, bake.py (chunking into bones.glb), viewer.html
 experiments/greenlit-balance/  Node balance sweep that drives Greenlit's real model (node experiments/greenlit-balance/sweep.js)
 experiments/starship-ui/  Starship UI: nine mockups (Hologlass / Atomic Age / Pixel Bridge x ship / trade hub / exploration) for a sci-fi crew+trade+exploration management game; shared state, SVG + canvas skins, shoot.js regenerates shots; not deployed
 experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowing glass-orb spray with flame tails (see its README); not deployed

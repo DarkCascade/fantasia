@@ -52,7 +52,7 @@ test("swings are strictly in place: only inside melee range, damage within bound
   const { log } = run(11, 120);
   assert.ok(log.maxGapAtSwing <= CONFIG.knight.range + 1e-9);
   for (const e of log.events.filter((e) => e.type === "hit")) {
-    const spec = e.by === "knight" ? CONFIG.knight : CONFIG.orc;
+    const spec = e.by === "knight" ? CONFIG.knight : CONFIG[e.kind];
     assert.ok(e.dmg >= spec.dmg[0] && e.dmg <= spec.dmg[1]);
   }
 });
@@ -106,4 +106,49 @@ test("determinism: the same seed gives the same run", () => {
   const a = run(42, 60);
   const b = run(42, 60);
   assert.deepStrictEqual(a.log.events, b.log.events);
+});
+
+test("both monsters turn up, spawn/death/hit events name the kind, and each fights to its own spec", () => {
+  const { log } = run(5, 240);
+  const kinds = new Set(log.events.filter((e) => e.type === "spawn").map((e) => e.kind));
+  assert.ok(kinds.has("orc") && kinds.has("skeleton"), "expected both kinds, got " + [...kinds]);
+  for (const e of log.events.filter((e) => e.type === "spawn")) assert.strictEqual(e.name, CONFIG[e.kind].name);
+  for (const e of log.events.filter((e) => e.type === "death")) assert.ok(CONFIG[e.kind], "death carries its kind");
+  // swing spacing per kind never undercuts that kind's interval
+  const last = {};
+  let spawnKind = null;
+  for (const e of log.events) {
+    if (e.type === "spawn") {
+      spawnKind = e.kind;
+      delete last.t;
+    } else if (e.type === "swing" && e.by === "orc") {
+      if (last.t !== undefined) assert.ok(e.t - last.t >= CONFIG[spawnKind].interval - 0.02);
+      last.t = e.t;
+    }
+  }
+});
+
+test("enemyMix is respected: a skeleton-only mix never spawns an orc, and the knight still never nears death", () => {
+  const cfg = Object.assign({}, CONFIG, { enemyMix: [["skeleton", 1]] });
+  for (let seed = 1; seed <= 12; seed++) {
+    const w = new World({ seed, config: cfg });
+    let minHp = w.knight.hp;
+    const kinds = new Set();
+    for (let i = 0; i < 90 / DT; i++) {
+      w.step(DT);
+      minHp = Math.min(minHp, w.knight.hp);
+      for (const e of w.drainEvents()) if (e.type === "spawn") kinds.add(e.kind);
+    }
+    assert.deepStrictEqual([...kinds], ["skeleton"]);
+    assert.ok(w.kills >= 8, "seed " + seed + " only killed " + w.kills);
+    assert.ok(minHp > 40, "seed " + seed + " dropped the knight to " + minHp);
+  }
+});
+
+test("the skeleton is frailer and quicker than the orc, but about as dangerous per second", () => {
+  const sk = CONFIG.skeleton;
+  const orc = CONFIG.orc;
+  assert.ok(sk.maxHp < orc.maxHp && sk.interval < orc.interval);
+  const dps = (s) => ((s.dmg[0] + s.dmg[1]) / 2 / s.interval);
+  assert.ok(Math.abs(dps(sk) - dps(orc)) / dps(orc) < 0.15);
 });

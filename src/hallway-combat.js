@@ -36,7 +36,12 @@
     return new URL(rel, SELF_SRC || window.location.href).href;
   }
   var THREE_URL = resolve("../vendor/three.module.min.js");
+  var GLTF_URL = resolve("../vendor/jsm/loaders/GLTFLoader.js");
+  var BONES_URL = resolve("hallway-combat/skeleton/bones.glb");
   var THREE = null;
+  // The ghost skeleton's bones, grouped by piece ({ leg: [geometry...], ... }),
+  // or null when the art couldn't load (the game then only spawns orcs).
+  var BONES = null;
 
   const Sim = window.HallwayCombatSim;
   const Ragdoll = window.HallwayCombatRagdoll;
@@ -69,6 +74,7 @@
   const MAX_SHADOWS = 128;
   const MAX_FX = 520;
   const DUST_COLORS = [0xffe08a, 0xffc94d, 0xc9a7ff, 0xfff4cf];
+  const GHOST_DUST_COLORS = [0x9ffff0, 0x5cf0dc, 0xe8fffb, 0xb7a6ff]; // a ghost's pieces poof into soul-light
 
   /* ---------- HUD ---------- */
 
@@ -101,11 +107,13 @@
 .hc-bar-fill { height: 100%; width: 100%; transition: width 0.18s ease-out; }
 .hc-bar--knight .hc-bar-fill { background: linear-gradient(#7fe08a, #2fa84a); }
 .hc-bar--orc .hc-bar-fill { background: linear-gradient(#ff8a7a, #d23a2e); }
+.hc-bar--ghost .hc-bar-fill { background: linear-gradient(#c8fff6, #2ec7b0); }
 .hc-dmg { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); font-weight: 900;
   font-size: 30px; letter-spacing: 0.02em; white-space: nowrap;
   -webkit-text-stroke: 4px rgba(20,8,30,0.9); paint-order: stroke fill;
   text-shadow: 0 3px 10px rgba(0,0,0,0.5); animation: hc-float 1s ease-out forwards; }
 .hc-dmg--orc { color: #ffd45e; }
+.hc-dmg--ghost { color: #9ffff0; }
 .hc-dmg--knight { color: #ff5d5d; font-size: 26px; }
 .hc-dmg--heal { color: #6ff08b; font-size: 22px; }
 .hc-dmg--gold { color: #ffd23f; font-size: 24px; }
@@ -143,7 +151,7 @@
     '<div class="hc-overlay" data-hc="overlay"></div>' +
     '<div class="hc-flash" data-hc="flash"></div>' +
     '<div class="hc-stats"><div class="hc-title">Riffle &amp; Raid</div>' +
-    '<div class="hc-count"><span data-hc="kills">0</span><small>orcs slain &middot; best <span data-hc="best">0</span></small></div>' +
+    '<div class="hc-count"><span data-hc="kills">0</span><small>foes slain &middot; best <span data-hc="best">0</span></small></div>' +
     '<div class="hc-gold" data-hc="goldWrap">&#9670; <b data-hc="gold">0</b> gold</div></div>' +
     '<button class="hc-menu" type="button" data-hc="menu">&#8801; Menu</button>' +
     "</div>";
@@ -445,6 +453,103 @@
     ballAt(r.armO, M, 0.17, dkGreen, 0, -0.66, 0);
 
     r.headY = 2.95;
+    r.kind = "orc";
+    r.hitY = 2.0;
+    r.blobR = 1.25;
+    return r;
+  }
+
+  // A fresh enemy rig of the given kind, yawed to face the knight.
+  function buildEnemy(kind) {
+    const r = kind === "skeleton" && BONES ? buildSkeleton() : buildOrc();
+    r.root.rotation.y = Math.PI; // faces -x, toward the knight
+    return r;
+  }
+
+  /* ---------- the ghost skeleton ---------- */
+
+  // Translucent bone-white with a teal soul-glow and a fresnel rim, so the
+  // edges light up and the middle stays see-through. It rides the same
+  // `mats[]` contract as every other rig material: `baseEmissive` feeds the
+  // hit-flash, and `baseOpacity` lets setRigAlpha fade it without losing its
+  // see-through look.
+  function ghostMat(mats) {
+    const m = new THREE.MeshStandardMaterial({
+      color: 0xd9f4ee,
+      emissive: 0x1a9d8e,
+      roughness: 0.55,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.8,
+      side: THREE.DoubleSide,
+    });
+    m.userData.baseEmissive = m.emissive.clone();
+    m.userData.baseOpacity = 0.8;
+    m.userData.ghost = true;
+    m.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\n" +
+          "float gRim = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.2);\n" +
+          "totalEmissiveRadiance += vec3(0.25, 1.0, 0.88) * gRim * 0.95;"
+      );
+    };
+    mats.push(m);
+    return m;
+  }
+
+  // Body-space layout (mirrors experiments/ghost-skeleton-art/bake.py: the
+  // bones are baked relative to these pivots, so only the pivots live here).
+  const SK_SCALE = 1.15;
+  const SK_HIP_Y = 0.95;
+  const SK_LEG_Z = 0.2;
+  const SK_SHOULDER_Y = 1.83;
+  const SK_SHOULDER_Z = 0.4;
+  const SK_NECK = [-0.12, 1.96];
+  const SK_HAND_Y = -0.74; // grip centre, down the arm
+
+  function bonesInto(parent, piece, mat, x, y, z) {
+    for (const g of BONES[piece]) {
+      const m = new THREE.Mesh(g.clone(), mat);
+      m.position.set(x || 0, y || 0, z || 0);
+      parent.add(m);
+    }
+  }
+
+  function buildSkeleton() {
+    const r = newRig(-1); // weapon arm on local -z, like the orc
+    const B = r.body;
+    const bone = ghostMat(r.mats);
+    B.scale.setScalar(SK_SCALE); // a touch bigger than the knight, so it reads as a threat
+
+    for (const z of [-SK_LEG_Z, SK_LEG_Z]) {
+      const leg = pivot(B, 0, SK_HIP_Y, z);
+      bonesInto(leg, "leg", bone);
+      r.legs.push(leg);
+    }
+    bonesInto(B, "pelvis", bone);
+    bonesInto(B, "ribcage", bone);
+
+    const head = pivot(B, SK_NECK[0], SK_NECK[1], 0);
+    head.userData.base = 0.08;
+    bonesInto(head, "skull", bone);
+    // soul-fire in the sockets
+    const fire = stdMat(r.mats, 0x8ffff0, { emissive: 0x4ffff0, emissiveIntensity: 2.2 });
+    fire.userData.baseEmissive.set(0x4ffff0);
+    for (const z of [-0.085, 0.085]) addMesh(head, new THREE.SphereGeometry(0.042, 10, 8), fire, 0.3, 0.27, z);
+    r.head = head;
+
+    r.armW = pivot(B, 0, SK_SHOULDER_Y, SK_SHOULDER_Z * r.side);
+    bonesInto(r.armW, "arm", bone);
+    bonesInto(r.armW, "sword", stdMat(r.mats, 0xb9c4c8, { metalness: 0.5, roughness: 0.42, emissive: 0x0d3b38 }), 0.02, SK_HAND_Y, 0);
+    r.armO = pivot(B, 0, SK_SHOULDER_Y, -SK_SHOULDER_Z * r.side);
+    bonesInto(r.armO, "arm", bone);
+
+    r.kind = "skeleton";
+    r.ghost = true;
+    r.hitY = 1.95;
+    r.blobR = 1.05;
+    r.headY = 3.0;
     return r;
   }
 
@@ -501,8 +606,9 @@
   function setRigAlpha(r, a) {
     const solid = a >= 0.999;
     for (const m of r.mats) {
-      m.transparent = !solid;
-      m.opacity = a;
+      const base = m.userData.baseOpacity || 1; // ghost bone stays see-through at full alpha
+      m.transparent = !solid || base < 1;
+      m.opacity = a * base;
     }
     r.root.visible = a > 0.003;
   }
@@ -571,7 +677,12 @@
       this.shake = 0; // trauma 0..1
       this.flashA = 0;
       this.calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-      this.world = new Sim.World({ seed: (Math.random() * 1e9) | 0 });
+      // no bones loaded (or ?foe=orc) -> orcs only; ?foe=skeleton forces ghosts
+      const cfg = Object.assign({}, Sim.CONFIG);
+      const foe = new URLSearchParams(window.location.search).get("foe");
+      if (foe === "skeleton" || foe === "orc") cfg.enemyMix = [[foe, 1]];
+      if (!BONES) cfg.enemyMix = [["orc", 1]];
+      this.world = new Sim.World({ seed: (Math.random() * 1e9) | 0, config: cfg });
       this.rd = new Ragdoll.Ragdoll({ rng: Math.random, config: { xMax: 6.6 } });
 
       this.setupRenderer();
@@ -844,9 +955,9 @@
       this.knightRig.blob = mkBlob(0.95);
       S.add(this.knightRig.root);
 
-      this.orcRig = buildOrc();
-      this.orcRig.root.rotation.y = Math.PI; // faces -x, toward the knight
-      this.orcRig.blob = mkBlob(1.25);
+      this.mkBlob = mkBlob;
+      this.orcRig = buildEnemy("orc");
+      this.orcRig.blob = mkBlob(this.orcRig.blobR);
       S.add(this.orcRig.root);
       setRigAlpha(this.orcRig, 0);
       this.orcRig.blob.visible = false;
@@ -861,6 +972,8 @@
       // loot and dust shared by every poof
       this.dustGeo = new THREE.OctahedronGeometry(0.07, 0);
       this.dustMats = DUST_COLORS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+      this.ghostDustMats = GHOST_DUST_COLORS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+      this.ghostSparkMats = [new THREE.MeshBasicMaterial({ color: 0xc8fff6 }), new THREE.MeshBasicMaterial({ color: 0x4fe8d2 })];
       this.coinGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.035, 14);
       this.coinMat = new THREE.MeshStandardMaterial({
         color: 0xffc83a,
@@ -870,6 +983,14 @@
       });
       this.poofMat = new THREE.SpriteMaterial({
         map: makeGlowTexture("rgba(255,232,150,1)", "rgba(255,170,60,0)"),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+      });
+
+      this.ghostPoofMat = new THREE.SpriteMaterial({
+        map: makeGlowTexture("rgba(190,255,245,1)", "rgba(60,200,190,0)"),
         blending: THREE.AdditiveBlending,
         transparent: true,
         depthWrite: false,
@@ -962,8 +1083,8 @@
           const f = toOrc ? w.orc || { x: 0 } : w.knight;
           rig.flash = 1;
           rig.recoil = 1;
-          const hy = toOrc ? 2.0 : 1.5;
-          this.floatNumber(String(e.dmg), toOrc ? "hc-dmg--orc" : "hc-dmg--knight", f.x, hy + 0.9, FIGHT_Z);
+          const hy = toOrc ? rig.hitY : 1.5;
+          this.floatNumber(String(e.dmg), toOrc ? (rig.ghost ? "hc-dmg--ghost" : "hc-dmg--orc") : "hc-dmg--knight", f.x, hy + 0.9, FIGHT_Z);
           this.burst(f.x, hy, FIGHT_Z + 0.4);
         } else if (e.type === "heal") {
           this.floatNumber("+" + e.amount, "hc-dmg--heal", w.knight.x, 2.6, FIGHT_Z);
@@ -976,7 +1097,9 @@
           }
           this.blowUpOrc(e);
         } else if (e.type === "spawn") {
-          // fresh orc: reset its rig so nothing carries over from the last corpse
+          // fresh enemy: swap the rig if the kind changed, and reset it so
+          // nothing carries over from the last corpse
+          this.setEnemyKind(e.kind || "orc", e.name);
           const r = this.orcRig;
           r.flash = 0;
           r.recoil = 0;
@@ -984,6 +1107,25 @@
         }
       }
       this.handleRagdollEvents();
+    }
+
+    setEnemyKind(kind, name) {
+      let rig = this.orcRig;
+      if (rig.kind !== kind) {
+        const fresh = buildEnemy(kind);
+        fresh.blob = rig.blob;
+        fresh.blob.scale.setScalar(fresh.blobR);
+        this.scene.remove(rig.root);
+        rig.root.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+        });
+        for (const m of rig.mats) m.dispose();
+        this.scene.add(fresh.root);
+        setRigAlpha(fresh, 0);
+        this.orcRig = rig = fresh;
+      }
+      this.barO.el.classList.toggle("hc-bar--ghost", !!rig.ghost);
+      if (name) this.barO.el.firstChild.textContent = name;
     }
 
     /* ----- the dead orc: parts -> ragdoll -> burst -> poof ----- */
@@ -1041,14 +1183,13 @@
       const power = 0.9 + (0.2 * ((e.dmg || 18) - 14)) / 8;
       this.rd.launch(g, { vx: e.dir * LAUNCH_SPEED * power, vy: LAUNCH_UP, w: -e.dir * LAUNCH_SPIN });
 
-      this.sets.set(g.id, { mats: rig.mats, flash: Math.max(1, rig.flash), x: e.x, z: core.z });
+      this.sets.set(g.id, { mats: rig.mats, ghost: !!rig.ghost, flash: Math.max(1, rig.flash), x: e.x, z: core.z });
       rig.blob.visible = false;
       rig.root.visible = false;
       S.remove(rig.root);
 
       // a fresh orc rig for the next fight (the old materials belong to the parts now)
-      const fresh = buildOrc();
-      fresh.root.rotation.y = Math.PI;
+      const fresh = buildEnemy(rig.kind);
       fresh.blob = rig.blob;
       S.add(fresh.root);
       setRigAlpha(fresh, 0);
@@ -1067,8 +1208,9 @@
           const set = this.sets.get(e.group);
           if (set) set.flash = 1;
           this.fightLight.userData.kick = 1;
-          this.spawnPoof(e.x, e.y, e.z, 1.5);
-          this.burstSparks(e.x, e.y, e.z, 26);
+          const gh = !!(set && set.ghost);
+          this.spawnPoof(e.x, e.y, e.z, 1.5, gh);
+          this.burstSparks(e.x, e.y, e.z, 26, gh);
           if (!this.calm) {
             this.hitstop = Math.max(this.hitstop, BURST_HITSTOP);
             this.addShake(0.7);
@@ -1082,8 +1224,9 @@
           const o = e.data.obj;
           this.scene.remove(o);
           if (o.geometry) o.geometry.dispose();
-          this.spawnPoof(e.x, e.y, e.z, 0.45 + e.size * 2.2);
-          this.spawnLoot(e.x, e.y, e.z, e.value, e.size);
+          const gh = !!(this.sets.get(e.group) || {}).ghost;
+          this.spawnPoof(e.x, e.y, e.z, 0.45 + e.size * 2.2, gh);
+          this.spawnLoot(e.x, e.y, e.z, e.value, e.size, gh);
           if (e.value > 0) this.addGold(e.value);
         } else if (e.type === "done") {
           const set = this.sets.get(e.group);
@@ -1110,10 +1253,10 @@
     }
 
     // Glow pop at a poof / burst point.
-    spawnPoof(x, y, z, size) {
+    spawnPoof(x, y, z, size, ghost) {
       this.lastPoofX = x;
       if (this.fx.length > MAX_FX) return;
-      const sp = new THREE.Sprite(this.poofMat);
+      const sp = new THREE.Sprite(ghost ? this.ghostPoofMat : this.poofMat);
       sp.position.set(x, y + 0.1, z);
       sp.renderOrder = 20;
       this.scene.add(sp);
@@ -1121,19 +1264,23 @@
     }
 
     // Gold coins hop out of big pieces; every piece sheds magic dust.
-    spawnLoot(x, y, z, value, size) {
+    // A ghost's pieces shed soul-light instead: cool motes that drift upward
+    // rather than fall.
+    spawnLoot(x, y, z, value, size, ghost) {
       if (this.fx.length > MAX_FX) return;
       const dust = Math.round((5 + size * 14) * (this.calm ? 0.5 : 1));
+      const mats = ghost ? this.ghostDustMats : this.dustMats;
       for (let i = 0; i < dust; i++) {
-        const m = new THREE.Mesh(this.dustGeo, this.dustMats[(Math.random() * this.dustMats.length) | 0]);
+        const m = new THREE.Mesh(this.dustGeo, mats[(Math.random() * mats.length) | 0]);
         m.position.set(x, y, z);
         const a = Math.random() * Math.PI * 2;
         const sp = 0.6 + Math.random() * 1.8;
-        const life = 0.5 + Math.random() * 0.5;
+        const life = (0.5 + Math.random() * 0.5) * (ghost ? 1.5 : 1);
         this.scene.add(m);
         this.fx.push({
           mesh: m, kind: "dust", life: life, life0: life, s0: 0.5 + Math.random() * 0.9,
-          vx: Math.cos(a) * sp, vy: 0.8 + Math.random() * 2.2, vz: Math.sin(a) * sp * 0.7, g: 3.2,
+          vx: Math.cos(a) * sp * (ghost ? 0.6 : 1), vy: ghost ? 0.5 + Math.random() * 1.6 : 0.8 + Math.random() * 2.2,
+          vz: Math.sin(a) * sp * 0.7 * (ghost ? 0.6 : 1), g: ghost ? -0.5 : 3.2,
           sx: Math.random() * 6, sy: Math.random() * 6,
         });
       }
@@ -1153,9 +1300,10 @@
       }
     }
 
-    burstSparks(x, y, z, n) {
+    burstSparks(x, y, z, n, ghost) {
+      const mats = ghost ? this.ghostSparkMats : this.sparkMats;
       for (let i = 0; i < n; i++) {
-        const m = new THREE.Mesh(this.sparkGeo, this.sparkMats[i % 2]);
+        const m = new THREE.Mesh(this.sparkGeo, mats[i % 2]);
         m.position.set(x, y, z);
         this.scene.add(m);
         const a = Math.random() * Math.PI * 2;
@@ -1440,6 +1588,33 @@
     });
   }
 
+  // The ghost skeleton's art is optional: any failure (or ?foe=orc) leaves
+  // BONES null and the game spawns orcs only.
+  function ensureBones() {
+    if (BONES) return Promise.resolve();
+    if (/[?&](foe=orc|art=0)\b/.test(window.location.search)) return Promise.resolve();
+    return import(GLTF_URL)
+      .then(
+        (mod) =>
+          new Promise((resolve, reject) => {
+            new mod.GLTFLoader().load(BONES_URL, resolve, undefined, reject);
+          })
+      )
+      .then((gltf) => {
+        const out = {};
+        gltf.scene.traverse((o) => {
+          if (!o.isMesh) return;
+          const piece = o.name.replace(/_\d+$/, "");
+          (out[piece] = out[piece] || []).push(o.geometry);
+        });
+        const need = ["leg", "arm", "pelvis", "ribcage", "skull", "sword"];
+        BONES = need.every((k) => out[k] && out[k].length) ? out : null;
+      })
+      .catch((err) => {
+        console.warn("Riffle & Raid: skeleton art unavailable, orcs only.", err);
+      });
+  }
+
   function launchHallwayCombat() {
     if (window.hallwayCombatGame) return window.hallwayCombatGame;
 
@@ -1465,6 +1640,7 @@
     window.hallwayCombatGame = handle;
 
     ensureThree()
+      .then(ensureBones)
       .then(() => {
         if (handle.cancelled) return;
         const loading = root.querySelector(".hc-loading");

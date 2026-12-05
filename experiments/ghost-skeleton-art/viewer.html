@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ghost skeleton pieces</title>
+<style>html,body{margin:0;background:#15121f;height:100%}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../../vendor/three.module.min.js"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "../../vendor/jsm/loaders/GLTFLoader.js";
+// Lines the raw Meshy pieces up (?dir=raw|baked, ?mat=ghost|plain, ?rot=1 turns them 40 degrees).
+const q = new URLSearchParams(location.search);
+const dir = q.get("dir") || "raw";
+const names = (q.get("names") || "skull,ribcage,pelvis,arm,leg,sword").split(",");
+const R = new THREE.WebGLRenderer({ antialias: true });
+R.setSize(innerWidth, innerHeight);
+document.body.appendChild(R.domElement);
+const S = new THREE.Scene();
+S.background = new THREE.Color(0x15121f);
+S.add(new THREE.HemisphereLight(0xcfe0ff, 0x30283f, 1.6));
+const d = new THREE.DirectionalLight(0xffffff, 2.2); d.position.set(3, 5, 6); S.add(d);
+const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 100);
+const info = {};
+const loader = new GLTFLoader();
+let x = 0;
+const rot = q.get("rot") ? (q.get("rot") === "1" ? 0.7 : (+q.get("rot") * Math.PI) / 180) : 0;
+for (const n of names) {
+  const gltf = await loader.loadAsync(`${dir}/${n}.glb`);
+  const o = gltf.scene;
+  if (q.get("mat") === "plain") o.traverse((m) => { if (m.isMesh) m.material = new THREE.MeshStandardMaterial({ color: 0xe8e2d0, roughness: 0.7 }); });
+  const b = new THREE.Box3().setFromObject(o);
+  const s = b.getSize(new THREE.Vector3());
+  let tris = 0, meshes = 0;
+  o.traverse((m) => { if (m.isMesh) { meshes++; const g = m.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
+  info[n] = { size: s.toArray().map((v) => +v.toFixed(2)), min: b.min.toArray().map((v) => +v.toFixed(2)), tris, meshes };
+  const k = 1.6 / Math.max(s.x, s.y, s.z);
+  o.scale.setScalar(k);
+  const c = b.getCenter(new THREE.Vector3()).multiplyScalar(k);
+  o.position.set(x - c.x, -c.y, -c.z);
+  o.rotation.y = rot;
+  S.add(o);
+  x += 2;
+}
+const mid = (x - 2) / 2;
+cam.position.set(mid, 0.2, +(q.get("z") || 11));
+cam.lookAt(mid, 0, 0);
+R.render(S, cam);
+window.__info = info;
+window.__done = true;
+</script>
