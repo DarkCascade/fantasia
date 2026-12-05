@@ -1,14 +1,17 @@
 /*
- * Hall of Blows — step one of a diorama-style action RPG.
+ * Riffle & Raid (formerly Hall of Blows) — step one of a diorama-style action RPG.
  *
  * A knight walks down a torch-lit hallway. An orc fades in far down the
  * corridor, the two close to melee reach, and they trade in-place swings on
  * their own timers with floating damage numbers. The knight is overpowered;
- * when the orc falls he walks on and the loop repeats.
+ * when the orc falls it is hurled backward, ragdolls, bursts into its
+ * individual parts and each part poofs into gold and magic dust. Then he
+ * walks on and the loop repeats.
  *
- * The rules live in src/hallway-combat/sim.js (pure, unit-tested). This file
- * is the view: three.js imported on demand (like Slopeman / Gloom Hollow 3D)
- * with a DOM HUD laid over it.
+ * The rules live in src/hallway-combat/sim.js and the death physics in
+ * src/hallway-combat/ragdoll.js (both pure, unit-tested). This file is the
+ * view: three.js imported on demand (like Slopeman / Gloom Hollow 3D) with a
+ * DOM HUD laid over it.
  *
  * Diorama look: the hallway is a cutaway slab — a thick stone floor with a
  * brick front edge, a back wall, no ceiling and no front wall — sitting on a
@@ -36,7 +39,8 @@
   var THREE = null;
 
   const Sim = window.HallwayCombatSim;
-  const BEST_KEY = "hall-of-blows-best";
+  const Ragdoll = window.HallwayCombatRagdoll;
+  const BEST_KEY = "hall-of-blows-best"; // pre-rename key, kept so existing bests survive
   const STEP = 1 / 60;
 
   /* ---------- layout / look ---------- */
@@ -51,6 +55,20 @@
   const CAM_AZIMUTH_DEG = 42; // camera yaw off the front-on view; 0 = side-on, 90 = straight down the hall
   const WALK_CYCLE = 8; // leg-swing rad/sec while walking
   const REST_ARM = 0.45; // weapon arm resting angle (rad about z, 0 = hanging down)
+
+  /* ---------- death: launch / burst / loot ---------- */
+
+  const LAUNCH_SPEED = 3.4; // backward speed of a lethal blow (scaled by its damage)
+  const LAUNCH_UP = 8.0;
+  const LAUNCH_SPIN = 4.5; // rad/s of backflip
+  const HITSTOP = 0.085; // real seconds the world freezes on the killing blow
+  const BURST_HITSTOP = 0.05;
+  const SLOWMO = 0.42; // sim speed right after the kill, easing back to 1
+  const SLOWMO_TIME = 0.5;
+  const SHAPE_FIT = 0.82; // physics boxes are a bit tighter than the meshes' bounds
+  const MAX_SHADOWS = 128;
+  const MAX_FX = 520;
+  const DUST_COLORS = [0xffe08a, 0xffc94d, 0xc9a7ff, 0xfff4cf];
 
   /* ---------- HUD ---------- */
 
@@ -90,6 +108,13 @@
 .hc-dmg--orc { color: #ffd45e; }
 .hc-dmg--knight { color: #ff5d5d; font-size: 26px; }
 .hc-dmg--heal { color: #6ff08b; font-size: 22px; }
+.hc-dmg--gold { color: #ffd23f; font-size: 24px; }
+.hc-gold { margin-top: 2px; font-size: 14px; font-weight: 800; letter-spacing: 0.04em; color: #ffd23f; }
+.hc-gold b { display: inline-block; transform-origin: 50% 60%; }
+.hc-gold.hc-pop b { animation: hc-pop 0.28s ease-out; }
+@keyframes hc-pop { 0% { scale: 1.9; } 100% { scale: 1; } }
+.hc-flash { position: absolute; inset: 0; background: radial-gradient(ellipse at 62% 48%, #fff 0%, #ffe9b8 30%, rgba(255,200,120,0) 75%);
+  opacity: 0; will-change: opacity; }
 @keyframes hc-float {
   0%   { opacity: 0; margin-top: 8px; scale: 0.4; }
   12%  { opacity: 1; margin-top: -6px; scale: 1.25; }
@@ -109,15 +134,17 @@
   .hc-dmg { font-size: 24px; }
   .hc-dmg--knight { font-size: 21px; }
 }
-@media (prefers-reduced-motion: reduce) { .hc-dmg { animation-duration: 1.4s; } }
+@media (prefers-reduced-motion: reduce) { .hc-dmg { animation-duration: 1.4s; } .hc-gold.hc-pop b { animation: none; } }
 `;
 
   const HUD_HTML =
     '<div class="hc-hud">' +
     '<div class="hc-vignette"></div>' +
     '<div class="hc-overlay" data-hc="overlay"></div>' +
-    '<div class="hc-stats"><div class="hc-title">Hall of Blows</div>' +
-    '<div class="hc-count"><span data-hc="kills">0</span><small>orcs slain &middot; best <span data-hc="best">0</span></small></div></div>' +
+    '<div class="hc-flash" data-hc="flash"></div>' +
+    '<div class="hc-stats"><div class="hc-title">Riffle &amp; Raid</div>' +
+    '<div class="hc-count"><span data-hc="kills">0</span><small>orcs slain &middot; best <span data-hc="best">0</span></small></div>' +
+    '<div class="hc-gold" data-hc="goldWrap">&#9670; <b data-hc="gold">0</b> gold</div></div>' +
     '<button class="hc-menu" type="button" data-hc="menu">&#8801; Menu</button>' +
     "</div>";
 
@@ -462,14 +489,8 @@
     r.flash = Math.max(0, r.flash - dt * 5);
     r.recoil = Math.max(0, r.recoil - dt * 6);
 
-    let bodyY = Math.abs(Math.cos(r.wp)) * 0.09 * amp + breathe;
-    let tilt = -lean;
-    if (s.fall > 0) {
-      const a = easeIn(s.fall) * (Math.PI / 2) * 0.99;
-      tilt = a;
-      bodyY = Math.sin(a) * 0.4;
-    }
-    r.body.rotation.z = tilt;
+    const bodyY = Math.abs(Math.cos(r.wp)) * 0.09 * amp + breathe;
+    r.body.rotation.z = -lean;
     r.body.position.set(-r.recoil * 0.22, bodyY, 0);
 
     for (const m of r.mats) {
@@ -484,6 +505,41 @@
       m.opacity = a;
     }
     r.root.visible = a > 0.003;
+  }
+
+  /* ---------- turning a dead fighter into ragdoll parts ---------- */
+
+  // Parts a rig falls apart into at death. The limbs are already pivots
+  // (legs[2], armW, armO, head); everything else under `body` (torso, belt,
+  // pads, cape...) is gathered into one `core` group first.
+  function rigParts(r) {
+    const limbs = [
+      ["legB", r.legs[0]],
+      ["legF", r.legs[1]],
+      ["armW", r.armW],
+      ["armO", r.armO],
+      ["head", r.head],
+    ];
+    const keep = new Set(limbs.map((l) => l[1]));
+    const core = new THREE.Group();
+    r.body.add(core);
+    keep.add(core);
+    for (const ch of r.body.children.slice()) if (!keep.has(ch)) core.add(ch);
+    return [["core", core]].concat(limbs);
+  }
+
+  // World-space facts about an object right now, used to turn it into a body:
+  // its bounds, where its origin sits, and the rotation / scale to keep.
+  function measure(obj) {
+    obj.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(obj);
+    return {
+      c: box.getCenter(new THREE.Vector3()),
+      size: box.getSize(new THREE.Vector3()),
+      origin: obj.getWorldPosition(new THREE.Vector3()),
+      q0: obj.getWorldQuaternion(new THREE.Quaternion()),
+      scale0: obj.getWorldScale(new THREE.Vector3()),
+    };
   }
 
   /* ---------- the game ---------- */
@@ -501,11 +557,22 @@
       this.flames = [];
       this.sparks = [];
       this.numbers = [];
+      this.fx = []; // loot + magic dust particles
+      this.sets = new Map(); // ragdoll group id -> { mats, flash, x, z } for the dead orc's parts
       this.time = 0;
       this.acc = 0;
       this.last = 0;
       this.best = readBest();
+      this.gold = 0;
+      this.hitstop = 0; // real seconds the world is frozen
+      this.slowT = 0; // real seconds of slow-mo left
+      this.dtScaled = 0;
+      this.lastPoofX = 0;
+      this.shake = 0; // trauma 0..1
+      this.flashA = 0;
+      this.calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       this.world = new Sim.World({ seed: (Math.random() * 1e9) | 0 });
+      this.rd = new Ragdoll.Ragdoll({ rng: Math.random, config: { xMax: 6.6 } });
 
       this.setupRenderer();
       this.buildHall();
@@ -542,7 +609,7 @@
 
       this.listen(this.canvas, "webglcontextlost", (e) => {
         e.preventDefault();
-        console.error("Hall of Blows: WebGL context lost.", e.statusMessage || "(no statusMessage given)");
+        console.error("Riffle & Raid: WebGL context lost.", e.statusMessage || "(no statusMessage given)");
         this.onContextLost();
       });
 
@@ -592,6 +659,10 @@
       );
       this.camera.lookAt(this.camTarget);
       this.camera.updateProjectionMatrix();
+      this.camera.updateMatrix();
+      this.camBase = this.camera.position.clone();
+      this.camRight = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0);
+      this.camUp = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1);
     }
 
     /* ----- the diorama hallway ----- */
@@ -786,6 +857,42 @@
         new THREE.MeshBasicMaterial({ color: 0xffe9a8 }),
         new THREE.MeshBasicMaterial({ color: 0xff9a3c }),
       ];
+
+      // loot and dust shared by every poof
+      this.dustGeo = new THREE.OctahedronGeometry(0.07, 0);
+      this.dustMats = DUST_COLORS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+      this.coinGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.035, 14);
+      this.coinMat = new THREE.MeshStandardMaterial({
+        color: 0xffc83a,
+        emissive: 0x7a5200,
+        metalness: 0.6,
+        roughness: 0.32,
+      });
+      this.poofMat = new THREE.SpriteMaterial({
+        map: makeGlowTexture("rgba(255,232,150,1)", "rgba(255,170,60,0)"),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+      });
+
+      // one instanced blob shadow for every piece of debris
+      this.shadows = new THREE.InstancedMesh(
+        new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }),
+        MAX_SHADOWS
+      );
+      this.shadows.count = 0;
+      this.shadows.frustumCulled = false;
+      S.add(this.shadows);
+      this.dummy = new THREE.Object3D();
+      this.qa = new THREE.Quaternion();
+      this.qb = new THREE.Quaternion();
+      this.qc = new THREE.Quaternion();
+      this.vtmp = new THREE.Vector3();
+      this.AX = new THREE.Vector3(1, 0, 0);
+      this.AY = new THREE.Vector3(0, 1, 0);
+      this.AZ = new THREE.Vector3(0, 0, 1);
     }
 
     /* ----- HUD bits ----- */
@@ -867,6 +974,7 @@
             this.el.best.textContent = this.best;
             writeBest(this.best);
           }
+          this.blowUpOrc(e);
         } else if (e.type === "spawn") {
           // fresh orc: reset its rig so nothing carries over from the last corpse
           const r = this.orcRig;
@@ -875,6 +983,273 @@
           r.wp = 0;
         }
       }
+      this.handleRagdollEvents();
+    }
+
+    /* ----- the dead orc: parts -> ragdoll -> burst -> poof ----- */
+
+    // Swap the live orc rig for physics bodies and throw them. The rig's
+    // pivots (core, head, both arms, both legs) become one body each, pinned
+    // together at the joints; each body also knows its individual meshes so
+    // the burst can break it into chunks.
+    blowUpOrc(e) {
+      const rig = this.orcRig;
+      const S = this.scene;
+      rig.root.updateMatrixWorld(true);
+
+      // detach every part from the rig first (attach() keeps the world
+      // transform) so the core's bounds don't include the head
+      const parts = rigParts(rig);
+      for (const [, obj] of parts) S.attach(obj);
+
+      const g = this.rd.createGroup();
+      const made = [];
+      for (const [name, obj] of parts) {
+        const m = measure(obj);
+        const meshes = [];
+        obj.traverse((o) => {
+          if (o.isMesh) meshes.push(o);
+        });
+        const children = meshes.map((mesh) => {
+          const mm = measure(mesh);
+          return {
+            ox: mm.c.x - m.c.x,
+            oy: mm.c.y - m.c.y,
+            oz: mm.c.z - m.c.z,
+            hx: Math.max(0.035, (mm.size.x / 2) * SHAPE_FIT),
+            hy: Math.max(0.035, (mm.size.y / 2) * SHAPE_FIT),
+            data: { obj: mesh, q0: mm.q0, scale0: mm.scale0, off0: mm.origin.clone().sub(mm.c) },
+          };
+        });
+        const body = this.rd.addBody(g, {
+          tag: name,
+          core: name === "core",
+          x: m.c.x,
+          y: m.c.y,
+          z: m.c.z,
+          hx: Math.max(0.06, (m.size.x / 2) * SHAPE_FIT),
+          hy: Math.max(0.06, (m.size.y / 2) * SHAPE_FIT),
+          children: children,
+          data: { obj: obj, q0: m.q0, scale0: m.scale0, off0: m.origin.clone().sub(m.c) },
+        });
+        made.push({ name, body, origin: m.origin });
+      }
+      const core = made[0].body;
+      for (const p of made.slice(1)) this.rd.joint(g, core, p.body, p.origin.x, p.origin.y);
+
+      // thrown away from the knight, tumbling backward; harder blows throw harder
+      const power = 0.9 + (0.2 * ((e.dmg || 18) - 14)) / 8;
+      this.rd.launch(g, { vx: e.dir * LAUNCH_SPEED * power, vy: LAUNCH_UP, w: -e.dir * LAUNCH_SPIN });
+
+      this.sets.set(g.id, { mats: rig.mats, flash: Math.max(1, rig.flash), x: e.x, z: core.z });
+      rig.blob.visible = false;
+      rig.root.visible = false;
+      S.remove(rig.root);
+
+      // a fresh orc rig for the next fight (the old materials belong to the parts now)
+      const fresh = buildOrc();
+      fresh.root.rotation.y = Math.PI;
+      fresh.blob = rig.blob;
+      S.add(fresh.root);
+      setRigAlpha(fresh, 0);
+      this.orcRig = fresh;
+
+      if (!this.calm) {
+        this.hitstop = HITSTOP;
+        this.slowT = SLOWMO_TIME;
+        this.addShake(0.35);
+      }
+    }
+
+    handleRagdollEvents() {
+      for (const e of this.rd.drainEvents()) {
+        if (e.type === "burst") {
+          const set = this.sets.get(e.group);
+          if (set) set.flash = 1;
+          this.fightLight.userData.kick = 1;
+          this.spawnPoof(e.x, e.y, e.z, 1.5);
+          this.burstSparks(e.x, e.y, e.z, 26);
+          if (!this.calm) {
+            this.hitstop = Math.max(this.hitstop, BURST_HITSTOP);
+            this.addShake(0.7);
+            this.flashA = 0.35;
+          }
+        } else if (e.type === "split") {
+          // the part's meshes become loose chunks of their own
+          for (const c of e.chunks) this.scene.attach(c.data.obj);
+          this.scene.remove(e.data.obj);
+        } else if (e.type === "poof") {
+          const o = e.data.obj;
+          this.scene.remove(o);
+          if (o.geometry) o.geometry.dispose();
+          this.spawnPoof(e.x, e.y, e.z, 0.45 + e.size * 2.2);
+          this.spawnLoot(e.x, e.y, e.z, e.value, e.size);
+          if (e.value > 0) this.addGold(e.value);
+        } else if (e.type === "done") {
+          const set = this.sets.get(e.group);
+          if (set) {
+            for (const m of set.mats) m.dispose();
+            this.sets.delete(e.group);
+          }
+          if (e.gold > 0) this.floatNumber("+" + e.gold + " gold", "hc-dmg--gold", this.lastPoofX, 1.6, FIGHT_Z);
+        }
+      }
+    }
+
+    addGold(n) {
+      this.gold += n;
+      this.el.gold.textContent = this.gold;
+      const w = this.el.goldWrap;
+      w.classList.remove("hc-pop");
+      void w.offsetWidth; // restart the pop animation
+      w.classList.add("hc-pop");
+    }
+
+    addShake(a) {
+      this.shake = Math.min(1, this.shake + a);
+    }
+
+    // Glow pop at a poof / burst point.
+    spawnPoof(x, y, z, size) {
+      this.lastPoofX = x;
+      if (this.fx.length > MAX_FX) return;
+      const sp = new THREE.Sprite(this.poofMat);
+      sp.position.set(x, y + 0.1, z);
+      sp.renderOrder = 20;
+      this.scene.add(sp);
+      this.fx.push({ mesh: sp, kind: "glow", life: 0.3, life0: 0.3, s0: size, vx: 0, vy: 0, vz: 0, g: 0 });
+    }
+
+    // Gold coins hop out of big pieces; every piece sheds magic dust.
+    spawnLoot(x, y, z, value, size) {
+      if (this.fx.length > MAX_FX) return;
+      const dust = Math.round((5 + size * 14) * (this.calm ? 0.5 : 1));
+      for (let i = 0; i < dust; i++) {
+        const m = new THREE.Mesh(this.dustGeo, this.dustMats[(Math.random() * this.dustMats.length) | 0]);
+        m.position.set(x, y, z);
+        const a = Math.random() * Math.PI * 2;
+        const sp = 0.6 + Math.random() * 1.8;
+        const life = 0.5 + Math.random() * 0.5;
+        this.scene.add(m);
+        this.fx.push({
+          mesh: m, kind: "dust", life: life, life0: life, s0: 0.5 + Math.random() * 0.9,
+          vx: Math.cos(a) * sp, vy: 0.8 + Math.random() * 2.2, vz: Math.sin(a) * sp * 0.7, g: 3.2,
+          sx: Math.random() * 6, sy: Math.random() * 6,
+        });
+      }
+      const coins = Math.min(4, Math.ceil(value / 2));
+      for (let i = 0; i < (value > 0 ? coins : 0); i++) {
+        const m = new THREE.Mesh(this.coinGeo, this.coinMat);
+        m.position.set(x, Math.max(0.15, y), z);
+        const a = Math.random() * Math.PI * 2;
+        const sp = 0.5 + Math.random() * 1.4;
+        const life = 0.85 + Math.random() * 0.4;
+        this.scene.add(m);
+        this.fx.push({
+          mesh: m, kind: "coin", life: life, life0: life, s0: 1,
+          vx: Math.cos(a) * sp, vy: 3 + Math.random() * 2.5, vz: Math.sin(a) * sp * 0.6, g: 14,
+          floor: 0.06, bounce: 0.5, sx: 7 + Math.random() * 8, sy: 3 + Math.random() * 5,
+        });
+      }
+    }
+
+    burstSparks(x, y, z, n) {
+      for (let i = 0; i < n; i++) {
+        const m = new THREE.Mesh(this.sparkGeo, this.sparkMats[i % 2]);
+        m.position.set(x, y, z);
+        this.scene.add(m);
+        const a = Math.random() * Math.PI * 2;
+        const sp = 2 + Math.random() * 5;
+        this.sparks.push({
+          mesh: m,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp + 1.5,
+          vz: (Math.random() - 0.5) * sp,
+          life: 0.4 + Math.random() * 0.4,
+        });
+      }
+    }
+
+    // Put every live body's mesh where physics says it is.
+    syncGibs() {
+      const sh = this.shadows;
+      let n = 0;
+      const D = this.dummy;
+      for (const b of this.rd.bodies) {
+        const d = b.data;
+        if (!d) continue;
+        this.qa.setFromAxisAngle(this.AZ, b.ang);
+        if (b.tilt || b.yaw) {
+          this.qb.setFromAxisAngle(this.AX, b.tilt);
+          this.qc.setFromAxisAngle(this.AY, b.yaw);
+          this.qa.multiply(this.qb).multiply(this.qc);
+        }
+        const o = d.obj;
+        o.quaternion.copy(this.qa).multiply(d.q0);
+        this.vtmp.copy(d.off0).multiplyScalar(b.scale).applyQuaternion(this.qa);
+        o.position.set(b.x + this.vtmp.x, b.y + this.vtmp.y, b.z + this.vtmp.z);
+        o.scale.copy(d.scale0).multiplyScalar(b.scale);
+
+        // blob shadow, tighter and fainter the higher the piece is
+        if (b.post && n < MAX_SHADOWS) {
+          const hgt = Math.max(0, b.y - b.hy);
+          const r = Math.max(0.1, b.size * 1.6) * b.scale * (1 - Math.min(0.55, hgt * 0.14));
+          D.position.set(b.x, 0.014, b.z);
+          D.scale.set(r, 1, r);
+          D.updateMatrix();
+          sh.setMatrixAt(n++, D.matrix);
+        }
+      }
+      sh.count = n;
+      sh.instanceMatrix.needsUpdate = true;
+
+      // hot white flash on the parts, fading
+      for (const set of this.sets.values()) {
+        set.flash = Math.max(0, set.flash - this.dtScaled * 5);
+        for (const m of set.mats) m.emissive.copy(m.userData.baseEmissive).addScalar(set.flash * 0.7);
+      }
+    }
+
+    stepFx(dt) {
+      for (let i = this.fx.length - 1; i >= 0; i--) {
+        const f = this.fx[i];
+        f.life -= dt;
+        const m = f.mesh;
+        if (f.life <= 0) {
+          this.scene.remove(m);
+          this.fx.splice(i, 1);
+          continue;
+        }
+        f.vy -= f.g * dt;
+        m.position.x += f.vx * dt;
+        m.position.y += f.vy * dt;
+        m.position.z += f.vz * dt;
+        if (f.floor != null && m.position.y < f.floor) {
+          m.position.y = f.floor;
+          if (f.vy < 0) f.vy *= -f.bounce;
+          f.vx *= 0.7;
+          f.vz *= 0.7;
+          f.sx *= 0.6;
+          f.sy *= 0.6;
+        }
+        const k = f.life / f.life0;
+        if (f.kind === "glow") {
+          const sc = f.s0 * Math.sin(Math.PI * (1 - k));
+          m.scale.set(sc, sc, 1);
+        } else {
+          m.rotation.x += f.sx * dt;
+          m.rotation.z += f.sy * dt;
+          m.scale.setScalar(f.s0 * Math.min(1, k * (f.kind === "coin" ? 4 : 2.5)));
+        }
+      }
+    }
+
+    stepShake(dt) {
+      this.shake = Math.max(0, this.shake - dt * 2.2);
+      this.flashA = Math.max(0, this.flashA - dt * 3.2);
+      const kick = this.fightLight.userData.kick || 0;
+      this.fightLight.userData.kick = Math.max(0, kick - dt * 5);
+      this.el.flash.style.opacity = this.flashA > 0.01 ? this.flashA.toFixed(3) : "0";
     }
 
     syncScenery(dt) {
@@ -897,7 +1272,8 @@
         if (arr[i] < -7) arr[i] = 7;
       }
       this.dust.geometry.attributes.position.needsUpdate = true;
-      this.fightLight.intensity = 26 + Math.sin(this.time * 9) * 1.4 + Math.sin(this.time * 23) * 0.8;
+      this.fightLight.intensity =
+        26 + Math.sin(this.time * 9) * 1.4 + Math.sin(this.time * 23) * 0.8 + (this.fightLight.userData.kick || 0) * 70;
     }
 
     syncFighters(dt) {
@@ -907,7 +1283,7 @@
       kr.root.position.set(k.x, 0, FIGHT_Z);
       pose(
         kr,
-        { walking: w.phase === "walk", swing: k.swing, hitAt: k.hitAt, dur: k.swingDur, fall: 0 },
+        { walking: w.phase === "walk", swing: k.swing, hitAt: k.hitAt, dur: k.swingDur },
         dt,
         this.time
       );
@@ -915,12 +1291,12 @@
 
       const o = w.orc;
       const or = this.orcRig;
-      if (o) {
+      if (o && o.alive) {
         or.root.position.set(o.x, 0, FIGHT_Z);
-        pose(or, { walking: false, swing: o.swing, hitAt: o.hitAt, dur: o.swingDur, fall: o.fall }, dt, this.time);
+        pose(or, { walking: false, swing: o.swing, hitAt: o.hitAt, dur: o.swingDur }, dt, this.time);
         setRigAlpha(or, o.alpha);
         or.blob.visible = o.alpha > 0.003;
-        or.blob.position.set(o.x - o.fall * 0.9, 0.012, FIGHT_Z);
+        or.blob.position.set(o.x, 0.012, FIGHT_Z);
         or.blob.material.opacity = o.alpha;
       } else {
         or.root.visible = false;
@@ -963,23 +1339,60 @@
       }
     }
 
+    // One frame of logic (no drawing), so headless tests can drive it.
+    // dt is real seconds; hit-stop and slow-mo scale what the world sees.
+    tick(dt) {
+      this.time += dt;
+
+      let k = 1;
+      if (this.hitstop > 0) {
+        this.hitstop -= dt;
+        k = 0;
+      } else if (this.slowT > 0) {
+        this.slowT -= dt;
+        k = lerp(SLOWMO, 1, easeIn(clamp01(1 - this.slowT / SLOWMO_TIME)));
+      }
+      const sdt = dt * k;
+      this.dtScaled = sdt;
+
+      this.acc += sdt;
+      while (this.acc >= STEP) {
+        const sc = this.world.scroll;
+        this.world.step(STEP);
+        // the hallway scrolls under a standing fighter; loose debris rides along
+        this.rd.step(STEP, this.world.scroll - sc);
+        this.acc -= STEP;
+      }
+      this.handleEvents();
+      this.syncScenery(sdt);
+      this.syncFighters(sdt);
+      this.syncGibs();
+      this.stepSparks(sdt);
+      this.stepFx(sdt);
+      this.stepShake(dt);
+    }
+
+    render() {
+      const cam = this.camera;
+      if (this.shake > 0.001 && !this.calm) {
+        const a = this.shake * this.shake * 0.28;
+        cam.position
+          .copy(this.camBase)
+          .addScaledVector(this.camRight, (Math.random() - 0.5) * 2 * a)
+          .addScaledVector(this.camUp, (Math.random() - 0.5) * 2 * a);
+      } else {
+        cam.position.copy(this.camBase);
+      }
+      this.renderer.render(this.scene, cam);
+    }
+
     frame(now) {
       if (this.destroyed) return;
       this.raf = requestAnimationFrame(this.frame);
       const dt = Math.min(0.05, this.last ? (now - this.last) / 1000 : 0);
       this.last = now;
-      this.time += dt;
-
-      this.acc += dt;
-      while (this.acc >= STEP) {
-        this.world.step(STEP);
-        this.acc -= STEP;
-      }
-      this.handleEvents();
-      this.syncScenery(dt);
-      this.syncFighters(dt);
-      this.stepSparks(dt);
-      this.renderer.render(this.scene, this.camera);
+      this.tick(dt);
+      this.render();
     }
 
     /* ----- teardown ----- */
@@ -1061,7 +1474,7 @@
       .catch((err) => {
         if (handle.cancelled) return;
         showFatalError(root, "This device couldn't start 3D graphics for this game.");
-        console.error("Hall of Blows failed to start:", err);
+        console.error("Riffle & Raid failed to start:", err);
       });
 
     return handle;

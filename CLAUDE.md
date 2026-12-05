@@ -1219,17 +1219,23 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     `g.paused = true` and drive `g.step(1/30)` then `g.render(0.03)`;
     `g.snapCam = true` snaps the camera; `g.begin()` starts the intro,
     `g.bossSet("leap")` stages an attack. `destroy()` takes no arguments.
-- **Hall of Blows** (`src/hallway-combat.js` + `src/hallway-combat/sim.js`) — **step one** of a
+- **Riffle & Raid** (formerly **Hall of Blows**; the files and ids keep the old `hallway-combat` /
+  `hallwaycombat` names, and so does the `hall-of-blows-best` storage key so existing bests survive the
+  rename) (`src/hallway-combat.js` + `src/hallway-combat/{sim,ragdoll}.js`) — **step one** of a
   diorama-style action RPG, in the Action & RPG shelf. Deliberately the minimum viable loop: a knight
   (Sir Cleave) walks down a torch-lit hallway, an orc **fades in** far down the corridor, the two close to
   melee reach, and they trade **in-place swings on their own timers** with floating damage numbers; the knight is
-  overpowered, and when the orc falls he walks on and it repeats. No gap-closing or dashing by attacks, ever:
+  overpowered, and when the orc falls it is **hurled backward, ragdolls, bursts into its individual meshes and
+  each piece poofs into gold and magic dust** (below); then he walks on and it repeats. No gap-closing or dashing by attacks, ever:
   a swing only starts when the target is inside `range` (walking is the only thing that closes distance).
   - **Split for testing.** `sim.js` is pure logic (UMD: `window.HallwayCombatSim` / `module.exports`;
-    `test/hallway-combat.test.js`, 6 tests: loop repeats, knight never near death, orc still lands hits, swings
-    only in range, dead orc never hits, determinism). `World.step(dt)` at a fixed 1/60, phases
+    `test/hallway-combat.test.js`, 8 tests: loop repeats, knight never near death, orc still lands hits, swings
+    only in range, dead orc never hits, `death` carries `x`/`dir`/`dmg`, a killed orc is gone at once and the
+    beat lasts `dyingTime`, determinism). `World.step(dt)` at a fixed 1/60, phases
     `walk -> fight -> dying -> walk`, `drainEvents()` (`spawn`/`engage`/`swing`/`hit`/`heal`/`death`/`resume`)
-    for the view. **`CONFIG` is the one place to tune** (knight 100 hp, 14-22 dmg, 0.8s swings; orc 80 hp, 5-11
+    for the view; `death` carries `{x, dir, dmg}` so the view knows where and how hard to throw the pieces, and a
+    killed orc has `alpha = 0` at once (the old topple/fade is gone; the sim only holds `dyingTime` 1.3s while
+    the pieces fly, then `walk` resumes). **`CONFIG` is the one place to tune** (knight 100 hp, 14-22 dmg, 0.8s swings; orc 80 hp, 5-11
     dmg, 1.5s swings; the knight heals 40% per kill). The test asserts the knight's hp stays > 40, so if you
     toughen the orc, rerun it. The knight never moves in x: the sim scrolls the hallway (`scroll`) and walks the
     standing orc toward him.
@@ -1245,15 +1251,50 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
   - **Placeholder art, built to be swapped for Kenney models.** `buildKnight()` / `buildOrc()` are boxes,
     spheres and cones behind one rig interface: `root`, `body` (pivot at the feet), `legs[2]`, `armW` (the
     weapon arm, with the weapon parented to it), `armO`, `head`, `mats[]`. **`pose()` only touches those
-    pivots** (walk cycle, a three-part swing: raise, strike, recover, body lean, hit flash/recoil, topple), so a
+    pivots** (walk cycle, a three-part swing: raise, strike, recover, body lean, hit flash/recoil), so a
     real model with the same handful of pivots drops in without touching the animation or the sim. Local frame:
     +x is facing, +y up; the orc is yawed pi to face -x, which is why its weapon arm sits on local -z (so it
     ends up on the camera's side and the swing reads). Fading uses per-rig material `opacity`
     (`setRigAlpha`, `transparent` only while < 1).
-  - **Next steps the user has in mind:** swap in Kenney models, then grow the game one step at a time.
+  - **The explosive ragdoll** (`ragdoll.js`, pure: UMD `window.HallwayCombatRagdoll` / `module.exports`,
+    `test/hallway-combat-ragdoll.test.js`, 11 tests). A **hand-rolled integrator, no physics engine**: the rigid-body
+    physics runs in the (x, y) fight plane and `z` is just a drift reflected off the slab's edges (that is the
+    2.5D). Bodies are boxes with four floor-contact corners (sequential-impulse contacts with friction and
+    restitution); parts are joined by **pin joints** (Box2D-lite 2x2 solve, Baumgarte bias, no angle limits, so
+    limbs flop). Timeline: `launch` (every part gets the rigid velocity of a throw about the core: backward,
+    up, a backflip) -> `burst` after `fuse` 0.62s **or the instant the core hits the floor** -> every joint
+    breaks and each part is replaced by its `children` (one chunk per mesh, ~40 from the orc), kicked radially
+    (small pieces fly farther; the blast keeps only `burstKeep` 0.5 of the flight's momentum and
+    `burstBack` 0.4 of its pull toward the fight, or everything lands on the knight or off the right edge) ->
+    a chunk that has landed lingers 0.08-0.5s, pops (scale overshoot, then to 0) and emits `poof`
+    (anything that never lands is popped after `maxLife` 2.4s, so nothing lingers). Events: `burst`, `split`,
+    `land`, `poof`, `done` (with the group's gold). `step(dt, shiftX)` takes the hallway scroll so debris rides
+    the floor when the knight walks on. Gold per chunk = `ceil(size * goldPerSize)` (none under `goldMinSize`),
+    ~100 per orc. Tuned with a throwaway sweep (burst x, landing-x percentiles over 40 seeds): launch speed
+    `LAUNCH_SPEED` 3.4 + `burstPower` 2-5 puts the burst at x~3.6 and most pieces between 2 and `xMax` 6.6;
+    the visible hallway is about x -7.4..7.6 (the 42-degree yaw foreshortens x by cos 42).
+  - **How the view wires it** (`blowUpOrc`, `handleRagdollEvents`, `syncGibs` in `hallway-combat.js`). On the
+    `death` event `rigParts()` gathers everything under `body` that isn't a limb into one `core` group, every
+    part is `scene.attach()`ed out of the rig (keeps the world transform), `measure()` takes its Box3 / origin /
+    world quaternion / scale, and each part becomes one body (box = bounds x `SHAPE_FIT` 0.82) whose
+    `children` are its meshes. The pose is `Rz(ang) * Rx(tilt) * Ry(yaw) * q0` with the mesh origin offset
+    rotated by the same, so a body can be driven from physics with no knowledge of how the rig was built; at
+    `split` the meshes are `attach`ed to the scene, at `poof` each is removed and its geometry disposed, and at
+    `done` the rig's shared materials are disposed. A **fresh orc rig** (`buildOrc()`) replaces the dead one at once
+    (the old materials now belong to the pieces). Feel: 85ms hit-stop on the kill, slow-mo (x0.42 easing back
+    over 0.5s), a second hit-stop + camera shake + white flash + fight-light kick + sparks at the burst, a white-hot
+    emissive on the parts that fades, one `InstancedMesh` of blob shadows for every piece (shrinking with height),
+    and per-poof glow sprite, 5-19 magic-dust motes and up to 4 hopping gold coins (`fx` list, capped at
+    `MAX_FX`). Gold is counted in the HUD (`hc-gold`, pops on every addition) with a "+N gold" float when the
+    shower ends. `prefers-reduced-motion` (`this.calm`) drops hit-stop, slow-mo, shake and the flash. The logic
+    was split out of `frame()` so headless runs can drive it: `g.tick(dt)` (all logic, hit-stop/slow-mo applied)
+    then `g.render()`. Soak-tested over 18 kills: scene children, geometries and textures stay flat.
+  - **Next steps the user has in mind:** swap in Kenney models (the ragdoll needs nothing from the model except
+    the same limb pivots and `mats[]`), then grow the game one step at a time.
     `window.hallwayCombatGame` is a handle whose `destroy()` takes no arguments; `.game` is the live `Hall`
-    (`.world` is the sim). Headless: replace `g.frame` with a no-op and step `world.step(1/60)` then
-    `handleEvents()/syncScenery()/syncFighters()/renderer.render()` yourself (SwiftShader is a few fps).
+    (`.world` is the sim, `.rd` the ragdoll). Headless: set `g.frame = () => {}` and call `g.tick(1/60)` then
+    `g.render()` (SwiftShader is a few fps); to see a death, `tick` until `g.world.phase === "fight"`, set
+    `g.world.orc.hp = 1`, and keep ticking.
 - **Night Shift Courier** (`src/night-shift-courier.js` + `src/night-shift-courier/{levels,sim}.js`) — a
   side-scrolling **action platformer** built for **OpenGame Game Jam #1** (Action & RPG shelf, art tile
   `src/menu-art/nightshiftcourier.webp`). You are a rooftop courier on the night shift: run, jump, swing on a
@@ -1571,8 +1612,9 @@ experiments/aurora-barrage-balance/  bot.js: danger-field bot that plays the rea
 experiments/night-shift-bot/  bot.js: random-shooting planner that plays the real sim (proves legs winnable, ablations, records test replays)
 experiments/paper-airplane/  check-levels.js / check-preview.js / explore-level.js / search-level.js: level lint, physics sweeps, preview exactness, design aids (see Paper Airplane entry)
 src/hollow-moon/        Meshy hero + boss GLBs and per-clip animation GLBs
-src/hallway-combat.js   Hall of Blows diorama hallway combat, view/HUD (three.js); window.launchHallwayCombat()
-src/hallway-combat/sim.js  Hall of Blows combat simulation (pure, also require()-able from Node)
+src/hallway-combat.js   Riffle & Raid (was Hall of Blows) diorama hallway combat, view/HUD/death effects (three.js); window.launchHallwayCombat()
+src/hallway-combat/sim.js  Riffle & Raid combat simulation (pure, also require()-able from Node)
+src/hallway-combat/ragdoll.js  Riffle & Raid explosive-ragdoll integrator: launch, pin joints, burst, poof (pure, also require()-able from Node)
 src/night-shift-courier.js  Night Shift Courier action platformer view/HUD/screens (canvas); window.launchNightShiftCourier({leg?})
 src/night-shift-courier/  levels.js (leg builder + the five legs, UMD) and sim.js (pure rules, UMD, unit-tested)
 src/hourglass-smash.js  Hourglass Smash launcher (iframes games/hourglass-smash/); window.launchHourglassSmash()
@@ -1801,7 +1843,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
 
 - `node --check src/game.js` (syntax) and, for workflow edits,
   validate the YAML.
-- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Hall of Blows' sim, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
+- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Riffle & Raid's combat sim and ragdoll, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
 - If you touched `games/hourglass-smash/`: `cd games/hourglass-smash && go vet ./sim && go test ./sim` (and rebuild the wasm per its entry to check it still compiles for `js/wasm`).
 - Prefer a quick headless render to confirm no runtime errors when you touch
   `src/game.js`.

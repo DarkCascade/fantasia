@@ -1,5 +1,5 @@
 /*
- * Hall of Blows — simulation core (no rendering, no DOM).
+ * Riffle & Raid (formerly Hall of Blows) — simulation core (no rendering, no DOM).
  *
  * UMD: `window.HallwayCombatSim` in the browser, `module.exports` under Node
  * (test/hallway-combat.test.js drives it with a seeded RNG).
@@ -15,7 +15,9 @@
  *            swing is a fixed windup, the damage lands at `hitAt`, then a
  *            recovery. Nobody dashes, teleports or closes the gap by
  *            attacking: swings are strictly in place.
- *   dying -> the orc topples, lingers, fades out. Then back to `walk`.
+ *   dying -> the orc is blown apart. The sim only holds the beat (the knight
+ *            stands there for `dyingTime`); the pieces are the view's business
+ *            (src/hallway-combat/ragdoll.js). Then back to `walk`.
  *
  * The knight is overpowered on purpose. `CONFIG` is the one place to turn
  * that dial; the test asserts he never gets near death with these numbers.
@@ -55,9 +57,7 @@
     spawnAfter: [2.2, 4.0], // hallway walked after a kill before the next orc appears
     fadeIn: 1.2,
     orcOpenDelay: 0.6, // the orc's first swing is this far into the fight
-    fallTime: 0.55, // orc topples
-    holdTime: 0.15, // ...lies there
-    vanishTime: 0.4, // ...fades away
+    dyingTime: 1.3, // the knight holds still while the orc's pieces fly
     healOnKill: 0.4, // fraction of the knight's max life restored per orc
   };
 
@@ -87,8 +87,7 @@
       swing: null, // seconds into the current swing, or null when not swinging
       hitDone: false,
       alive: true,
-      alpha: 1, // visibility 0..1 (the orc fades in and out)
-      fall: 0, // 0..1 topple progress (dead orc)
+      alpha: 1, // visibility 0..1 (the orc fades in; a dead orc is gone, the view shows its pieces)
     };
   }
 
@@ -201,30 +200,27 @@
       const floor = target.id === "knight" ? 1 : 0;
       target.hp = Math.max(floor, target.hp - dmg);
       this.emit({ type: "hit", by: f.id, to: target.id, dmg: dmg, hp: target.hp });
-      if (target.id === "orc" && target.hp <= 0) this.killOrc(target);
+      if (target.id === "orc" && target.hp <= 0) this.killOrc(target, dmg);
     }
 
-    killOrc(o) {
+    killOrc(o, dmg) {
       o.alive = false;
       o.swing = null;
+      o.alpha = 0; // the body is gone; the view swaps in its pieces
       this.phase = "dying";
       this.dyingT = 0;
       this.kills++;
       const k = this.knight;
       const healed = Math.min(k.maxHp - k.hp, Math.round(k.maxHp * this.cfg.healOnKill));
       k.hp += healed;
-      this.emit({ type: "death", kills: this.kills });
+      // x / dir / dmg tell the view where and how hard to throw the pieces
+      this.emit({ type: "death", kills: this.kills, x: o.x, dir: Math.sign(o.x - k.x) || 1, dmg: dmg });
       if (healed > 0) this.emit({ type: "heal", amount: healed, hp: k.hp });
     }
 
     stepDying(dt) {
-      const c = this.cfg;
-      const o = this.orc;
       this.dyingT += dt;
-      o.fall = Math.min(1, this.dyingT / c.fallTime);
-      const fadeStart = c.fallTime + c.holdTime;
-      o.alpha = this.dyingT < fadeStart ? 1 : Math.max(0, 1 - (this.dyingT - fadeStart) / c.vanishTime);
-      if (this.dyingT >= fadeStart + c.vanishTime) {
+      if (this.dyingT >= this.cfg.dyingTime) {
         this.orc = null;
         this.phase = "walk";
         this.sinceKill = 0;
