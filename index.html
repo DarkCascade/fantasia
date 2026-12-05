@@ -675,8 +675,8 @@
               <small>Party auto-battler and trading</small>
             </button>
             <button id="btn-hallwaycombat" class="tile tile--art" type="button" style="--img:url(src/menu-art/hallwaycombat.webp);--a:#d98a3d;--b:#5a2a12">
-              Hall of Blows
-              <small>A knight, a hallway, an orc</small>
+              Riffle &amp; Raid
+              <small>Knight vs orc, in a shower of gold</small>
             </button>
           </div>
         </section>
@@ -750,9 +750,11 @@
   <script src="src/gloom-hollow-3d.js"></script>
   <!-- Also imports three.js on demand, same as gloom-hollow-3d.js. -->
   <script src="src/slopeman.js"></script>
-  <!-- Hall of Blows: the pure combat sim (unit-tested under Node), then the
-       three.js view, which imports three.js on demand like the others. -->
+  <!-- Riffle & Raid (formerly Hall of Blows): the pure combat sim and the pure
+       death ragdoll (both unit-tested under Node), then the three.js view,
+       which imports three.js on demand like the others. -->
   <script src="src/hallway-combat/sim.js"></script>
+  <script src="src/hallway-combat/ragdoll.js"></script>
   <script src="src/hallway-combat.js"></script>
   <script src="src/planetary-tycoon.js"></script>
   <script src="src/greenlit.js"></script>

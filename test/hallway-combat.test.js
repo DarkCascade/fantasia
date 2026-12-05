@@ -72,6 +72,36 @@ test("a dead orc never lands a blow, and the orc fades in rather than popping in
   assert.strictEqual(deadSwings, 0);
 });
 
+test("a death tells the view where and how hard to throw the pieces", () => {
+  const { log } = run(9, 60);
+  const deaths = log.events.filter((e) => e.type === "death");
+  assert.ok(deaths.length > 3);
+  for (const d of deaths) {
+    assert.strictEqual(d.dir, 1, "the orc stands to the knight's right, so it flies right");
+    assert.ok(d.dmg >= CONFIG.knight.dmg[0] && d.dmg <= CONFIG.knight.dmg[1]);
+    assert.ok(d.x > CONFIG.knightX);
+  }
+});
+
+test("a killed orc is gone at once; the knight holds the beat for dyingTime, then walks on", () => {
+  const w = new World({ seed: 5 });
+  let killedAt = null;
+  let resumedAt = null;
+  for (let i = 0; i < 60 / DT && resumedAt === null; i++) {
+    w.step(DT);
+    for (const e of w.drainEvents()) {
+      if (e.type === "death") {
+        killedAt = w.time;
+        assert.strictEqual(w.orc.alpha, 0, "the body is replaced by its pieces");
+        assert.strictEqual(w.orc.alive, false);
+      }
+      if (e.type === "resume") resumedAt = w.time;
+    }
+  }
+  assert.ok(killedAt !== null && resumedAt !== null);
+  assert.ok(Math.abs(resumedAt - killedAt - CONFIG.dyingTime) < 0.05);
+});
+
 test("determinism: the same seed gives the same run", () => {
   const a = run(42, 60);
   const b = run(42, 60);
