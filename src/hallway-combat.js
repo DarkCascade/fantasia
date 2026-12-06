@@ -35,6 +35,12 @@
  * chain can tip it; the rod only ever sways a few degrees (hard-capped in the
  * sim). Sir Fish gets his own nameplate and is never a target.
  *
+ * TWO LEVELS. The hallway above, and an in-town level (chip top-left, the L key
+ * or ?level=town): a dead side-on camera with parallax layers of procedurally
+ * generated buildings (src/hallway-combat/town.js decides what is built; the
+ * town block below paints and meshes it). Only scenery, lighting and camera
+ * change; the sim, fighters, tow and ragdoll are shared.
+ *
  * Created on demand via window.launchHallwayCombat() so the menu stays first.
  */
 (function () {
@@ -122,6 +128,10 @@
   padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28);
   background: rgba(20,14,34,0.62); color: #fff; font-size: 14px; font-weight: 700; letter-spacing: 0.03em; }
 .hc-menu:hover { background: rgba(60,40,96,0.8); }
+.hc-level { position: absolute; top: 14px; left: 14px; pointer-events: auto; cursor: pointer;
+  padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.28);
+  background: rgba(20,14,34,0.62); color: #fff; font-size: 14px; font-weight: 700; letter-spacing: 0.03em; }
+.hc-level:hover { background: rgba(60,40,96,0.8); }
 .hc-overlay { position: absolute; inset: 0; overflow: hidden; }
 .hc-bar { position: absolute; left: 0; top: 0; width: 120px; transform: translate(-50%, -100%);
   text-align: center; will-change: transform, opacity; }
@@ -167,6 +177,8 @@
 .hc-fatal-card button { padding: 9px 18px; border-radius: 999px; border: 0; cursor: pointer; font-weight: 700;
   font-size: 15px; background: #f0c987; color: #2a1608; }
 @media (max-width: 600px) {
+  .hc-level, .hc-menu { top: 10px; padding: 6px 11px; font-size: 13px; }
+  .hc-level { left: 10px; } .hc-menu { right: 10px; }
   .hc-bar { width: 84px; }
   .hc-bar-name { font-size: 10px; }
   .hc-plate { font-size: 10px; padding: 2px 7px 3px; }
@@ -185,6 +197,7 @@
     '<div class="hc-count"><span data-hc="kills">0</span><small>foes slain &middot; best <span data-hc="best">0</span></small></div>' +
     '<div class="hc-gold" data-hc="goldWrap">&#9670; <b data-hc="gold">0</b> gold</div></div>' +
     '<button class="hc-menu" type="button" data-hc="menu">&#8801; Menu</button>' +
+    '<button class="hc-level" type="button" data-hc="level"></button>' +
     "</div>";
 
   function readBest() {
@@ -192,6 +205,20 @@
       return parseInt(localStorage.getItem(BEST_KEY), 10) || 0;
     } catch (e) {
       return 0;
+    }
+  }
+  function readLevel() {
+    try {
+      return localStorage.getItem(LEVEL_KEY) === "town" ? "town" : "hall";
+    } catch (e) {
+      return "hall";
+    }
+  }
+  function writeLevel(name) {
+    try {
+      localStorage.setItem(LEVEL_KEY, name);
+    } catch (e) {
+      /* storage may be unavailable; ignore */
     }
   }
   function writeBest(n) {
@@ -332,6 +359,625 @@
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
     });
+  }
+
+  /* ---------- the town: procedural facades, roofs and street furniture ----------
+   *
+   * The in-town level (see src/hallway-combat/town.js for WHAT gets built) is a
+   * side-on camera past the fighters at layers of buildings. Everything here is
+   * code-drawn: each facade is a canvas texture painted from its spec (brick or
+   * plaster, windows with their own lit/dark glass, doors, shop fronts, signs,
+   * a clock) and the rest is boxes, extruded gables and cones. No assets.
+   */
+
+  const TownGen = window.HallwayCombatTown;
+  const LEVEL_KEY = "riffle-raid-level";
+  const TOWN_FOG = 0xd98a9a; // the haze the far skyline fades into (matches the sky at the horizon)
+  const TOWN_DIM = 0x241a45; // what a layer's walls are dimmed toward: dusk shadow
+  const ROAD_TILE_X = 8; // world units per repeat of the road / pavement textures
+  const REF_DIST = 12.3; // camera distance the street geometry was laid out for (landscape)
+
+  /*
+   * Parallax layers, back to front. `k` is a layer's depth as a multiple of the
+   * camera distance, and its group is scaled by (1 + k): that keeps a design-size
+   * building looking design-size on screen while perspective does the parallax
+   * for free (a layer at depth k scrolls at 1 / (1 + k) of the street's speed).
+   * Negative k is in FRONT of the fighters' lane. `ppu` = facade pixels per unit
+   * [desktop, touch].
+   */
+  const TOWN_LAYERS = [
+    { id: "far", preset: "far", seed: 1701, k: 7.2, ppu: [26, 20], dim: 0.6, basic: true },
+    { id: "mid", preset: "mid", seed: 2203, k: 2.4, ppu: [44, 32], dim: 0.42, basic: true },
+    { id: "near", preset: "near", seed: 3109, k: 0.55, ppu: [76, 56], dim: 0, basic: false },
+  ];
+  const CURB_LAYER = { id: "curb", k: 0.28, y: 0.14, period: 30, count: 5, set: "curb", lampEvery: 2, seed: 4111 };
+  const FORE_LAYER = { id: "fore", k: -0.27, y: 0, period: 29, count: 4, set: "fore", lampEvery: 0, seed: 5227 };
+
+  const hexRgb = (h) => {
+    const n = parseInt(h.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const shade = (hex, f) => "rgb(" + hexRgb(hex).map((v) => Math.max(0, Math.min(255, Math.round(v * f)))).join(",") + ")";
+
+  // Paint one building's front wall. Returns { map, emissive } canvas textures;
+  // `emissive` (only when asked) holds just the lit glass, at half resolution,
+  // so the near row's windows glow under the dusk lighting.
+  function drawFacade(spec, ppu, detail, dim, wantEmissive) {
+    const FH = TownGen.FLOOR_H * ppu;
+    const W = Math.max(24, Math.round(spec.w * ppu));
+    const H = Math.round(spec.floors * FH);
+    const pal = TownGen.PALETTES[spec.pal];
+    const acc = TownGen.PALETTES[spec.accent];
+    const rnd = lcg(spec.seed);
+    const U = ppu / 64; // line weight unit
+    const mk = (w, h) => {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      return c;
+    };
+    const mapC = mk(W, H);
+    const g = mapC.getContext("2d");
+    let emC = null;
+    let eg = null;
+    if (wantEmissive) {
+      emC = mk(Math.ceil(W / 2), Math.ceil(H / 2));
+      eg = emC.getContext("2d");
+      eg.fillStyle = "#000";
+      eg.fillRect(0, 0, emC.width, emC.height);
+      eg.scale(0.5, 0.5);
+    }
+
+    // wall: brick courses or speckled plaster
+    g.fillStyle = pal.wall;
+    g.fillRect(0, 0, W, H);
+    if (detail >= 2 && spec.brick) {
+      const bh = Math.max(4, Math.round(0.22 * ppu));
+      const bw = Math.round(0.55 * ppu);
+      g.fillStyle = "rgba(20,10,20,0.2)";
+      for (let r = 0, y = 0; y < H; r++, y += bh) {
+        g.fillRect(0, y, W, Math.max(1, U));
+        for (let x = (r % 2) * (bw / 2); x < W; x += bw) g.fillRect(x, y, Math.max(1, U), bh);
+      }
+      for (let i = 0; i < 120; i++) {
+        g.fillStyle = rnd() < 0.5 ? "rgba(255,230,200,0.10)" : "rgba(30,10,20,0.12)";
+        g.fillRect(((rnd() * (W / bw)) | 0) * bw + (rnd() < 0.5 ? bw / 2 : 0), ((rnd() * (H / bh)) | 0) * bh, bw, bh);
+      }
+    } else {
+      for (let i = 0; i < W * H * 0.004; i++) {
+        g.fillStyle = rnd() < 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.07)";
+        g.fillRect(rnd() * W, rnd() * H, 2, 2);
+      }
+    }
+    // string courses between storeys, a dark plinth, corner quoins
+    for (let f = 1; f < spec.floors; f++) {
+      g.fillStyle = pal.trim;
+      g.fillRect(0, H - f * FH - U * 2, W, U * 4);
+      g.fillStyle = "rgba(0,0,0,0.18)";
+      g.fillRect(0, H - f * FH + U * 2, W, U * 3);
+    }
+    g.fillStyle = "rgba(30,22,40,0.45)";
+    g.fillRect(0, H - 0.28 * ppu, W, 0.28 * ppu);
+    if (detail >= 2) {
+      g.fillStyle = "rgba(255,245,220,0.35)";
+      for (let y = 0, i = 0; y < H; y += 0.5 * ppu, i++) {
+        const q = (i % 2 ? 0.22 : 0.34) * ppu;
+        g.fillRect(0, y, q, 0.48 * ppu);
+        g.fillRect(W - q, y, q, 0.48 * ppu);
+      }
+    }
+    // dusk shadow over wall and trim; windows are painted after so they stay bright
+    if (dim > 0) {
+      g.fillStyle = "rgba(36,26,70," + dim + ")";
+      g.fillRect(0, 0, W, H);
+    }
+
+    const cw = W / spec.cols;
+    const glassGrad = (x, y, w, h, lit) => {
+      const gr = g.createLinearGradient(0, y, 0, y + h);
+      if (lit) {
+        gr.addColorStop(0, "#ffe9a6");
+        gr.addColorStop(1, "#ffa84a");
+      } else {
+        gr.addColorStop(0, "#3a4778");
+        gr.addColorStop(1, "#171c36");
+      }
+      return gr;
+    };
+
+    function windowAt(cx, cy, ww, wh, lit) {
+      if (detail < 1) {
+        g.fillStyle = lit ? "#ffcf75" : "rgba(14,12,36,0.55)";
+        g.fillRect(cx - ww / 2, cy - wh / 2, ww, wh);
+        if (eg && lit) eg.fillRect(cx - ww / 2, cy - wh / 2, ww, wh);
+        return;
+      }
+      const p = Math.max(1, ppu / 40);
+      g.fillStyle = pal.trim;
+      g.fillRect(cx - ww / 2 - p * 1.5, cy - wh / 2 - p * 1.5, ww + p * 3, wh + p * 3);
+      g.fillStyle = glassGrad(cx, cy - wh / 2, ww, wh, lit);
+      g.fillRect(cx - ww / 2, cy - wh / 2, ww, wh);
+      g.fillStyle = pal.trim;
+      g.fillRect(cx - p / 2, cy - wh / 2, p, wh);
+      g.fillRect(cx - ww / 2, cy - wh * 0.12, ww, p);
+      if (detail >= 2) {
+        g.fillRect(cx - ww / 2 - p * 3, cy + wh / 2 + p * 1.5, ww + p * 6, p * 2.5); // sill
+        g.fillStyle = "rgba(0,0,0,0.22)";
+        g.fillRect(cx - ww / 2, cy - wh / 2, ww, wh * 0.12); // lintel shadow
+        if (spec.shutters) {
+          g.fillStyle = shade(acc.accent, 0.85);
+          g.fillRect(cx - ww / 2 - p * 1.5 - ww * 0.36, cy - wh / 2 - p * 1.5, ww * 0.36, wh + p * 3);
+          g.fillRect(cx + ww / 2 + p * 1.5, cy - wh / 2 - p * 1.5, ww * 0.36, wh + p * 3);
+        }
+        if (lit && rnd() < 0.2) {
+          // somebody home: a dark head and shoulders against the lamplight
+          g.fillStyle = "rgba(45,25,30,0.75)";
+          g.beginPath();
+          g.arc(cx + (rnd() - 0.5) * ww * 0.3, cy + wh * 0.02, wh * 0.13, 0, Math.PI * 2);
+          g.fill();
+          g.fillRect(cx - ww * 0.18, cy + wh * 0.16, ww * 0.36, wh * 0.34);
+        }
+      }
+      if (eg && lit) {
+        eg.fillStyle = "#ffa23a";
+        eg.fillRect(cx - ww / 2, cy - wh / 2, ww, wh);
+      }
+    }
+
+    function door(cx, dw, dh) {
+      g.fillStyle = pal.trim;
+      g.fillRect(cx - dw / 2 - U * 3, H - dh - U * 3, dw + U * 6, dh + U * 3);
+      g.fillStyle = shade(acc.accent, 0.78);
+      g.fillRect(cx - dw / 2, H - dh, dw, dh);
+      g.fillStyle = "rgba(0,0,0,0.22)";
+      g.fillRect(cx - dw / 2 + dw * 0.12, H - dh + dh * 0.1, dw * 0.34, dh * 0.38);
+      g.fillRect(cx + dw * 0.04, H - dh + dh * 0.1, dw * 0.34, dh * 0.38);
+      g.fillRect(cx - dw / 2 + dw * 0.12, H - dh + dh * 0.54, dw * 0.34, dh * 0.38);
+      g.fillRect(cx + dw * 0.04, H - dh + dh * 0.54, dw * 0.34, dh * 0.38);
+      g.fillStyle = "#e8c25a";
+      g.beginPath();
+      g.arc(cx + dw * 0.36, H - dh * 0.48, Math.max(1.5, U * 2.2), 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "rgba(190,180,170,0.9)";
+      g.fillRect(cx - dw / 2 - U * 4, H - U * 5, dw + U * 8, U * 5); // step
+    }
+
+    const shopfront = detail >= 2 && (spec.style === "shop" || spec.style === "tavern");
+    const ww = Math.max(0.42 * ppu, Math.min(cw * 0.5, 0.95 * ppu));
+    const wh = FH * 0.48;
+    for (let r = 0; r < spec.floors; r++) {
+      if (spec.clock && r === spec.floors - 1) continue;
+      for (let c = 0; c < spec.cols; c++) {
+        if (r === 0 && (shopfront || (detail >= 1 && c === spec.doorCol))) continue;
+        windowAt((c + 0.5) * cw, H - (r + 0.55) * FH, ww, wh, spec.lit[r][c]);
+      }
+    }
+
+    if (shopfront) {
+      const gy = H - FH;
+      // signboard above the awning line
+      const sy = gy + 0.02 * ppu;
+      const sh = 0.36 * ppu;
+      g.fillStyle = "#2f2019";
+      g.fillRect(U * 6, sy, W - U * 12, sh);
+      g.strokeStyle = pal.trim;
+      g.lineWidth = U * 1.6;
+      g.strokeRect(U * 6, sy, W - U * 12, sh);
+      if (spec.sign) {
+        let size = sh * 0.7;
+        g.font = "bold " + size + 'px Georgia, "Times New Roman", serif';
+        while (g.measureText(spec.sign).width > W * 0.86 && size > 7) {
+          size -= 1;
+          g.font = "bold " + size + 'px Georgia, "Times New Roman", serif';
+        }
+        g.fillStyle = "#f2d58b";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(spec.sign, W / 2, sy + sh / 2 + 1);
+      }
+      // display windows either side of the door, goods on the shelf
+      const goods = ["#e8b86a", "#c4553d", "#7ab36a", "#e6dfc8", "#6a8fd0"];
+      for (let c = 0; c < spec.cols; c++) {
+        if (c === spec.doorCol) continue;
+        const x = c * cw + cw * 0.09;
+        const w = cw * 0.82;
+        const y = H - 1.38 * ppu;
+        const h = 1.1 * ppu;
+        const lit = (spec.seed + c * 7) % 10 < 9;
+        g.fillStyle = shade(acc.accent, 0.7);
+        g.fillRect(x - U * 3, y - U * 3, w + U * 6, h + U * 6);
+        g.fillStyle = glassGrad(x, y, w, h, lit);
+        g.fillRect(x, y, w, h);
+        if (lit) {
+          for (let i = 0; i < 4; i++) {
+            const gw = (0.1 + rnd() * 0.12) * ppu;
+            const gh = (0.15 + rnd() * 0.25) * ppu;
+            g.fillStyle = goods[(rnd() * goods.length) | 0];
+            g.fillRect(x + (i + 0.5) * (w / 4) - gw / 2, y + h - gh - U * 2, gw, gh);
+          }
+          if (eg) {
+            eg.fillStyle = "#ffb04a";
+            eg.fillRect(x, y, w, h);
+          }
+        }
+        g.fillStyle = pal.trim;
+        g.fillRect(x + w / 2 - U / 2, y, U, h);
+        g.fillStyle = shade(acc.accent, 0.55);
+        g.fillRect(x - U * 3, y + h + U * 3, w + U * 6, 0.28 * ppu - U * 3); // stall riser
+      }
+      door((spec.doorCol + 0.5) * cw, Math.min(0.9 * ppu, cw * 0.7), 1.5 * ppu);
+    } else if (detail >= 1) {
+      door((spec.doorCol + 0.5) * cw, Math.min(0.85 * ppu, cw * 0.62), 1.35 * ppu);
+    }
+
+    if (spec.clock && detail >= 1) {
+      const cx = W / 2;
+      const cy = H - (spec.floors - 0.5) * FH;
+      const rad = Math.min(W * 0.34, 0.55 * ppu);
+      g.fillStyle = pal.trim;
+      g.beginPath();
+      g.arc(cx, cy, rad + U * 3, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#f6ecd0";
+      g.beginPath();
+      g.arc(cx, cy, rad, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "#2a2030";
+      g.lineWidth = Math.max(1.2, U * 2);
+      g.beginPath();
+      g.moveTo(cx, cy);
+      g.lineTo(cx + rad * 0.2, cy - rad * 0.62);
+      g.moveTo(cx, cy);
+      g.lineTo(cx + rad * 0.55, cy + rad * 0.2);
+      g.stroke();
+    }
+
+    // ground shadow and a little edge falloff so neighbours read as separate buildings
+    const ao = g.createLinearGradient(0, H * 0.62, 0, H);
+    ao.addColorStop(0, "rgba(10,8,25,0)");
+    ao.addColorStop(1, "rgba(10,8,25,0.3)");
+    g.fillStyle = ao;
+    g.fillRect(0, H * 0.62, W, H * 0.38);
+    const ed = g.createLinearGradient(0, 0, W, 0);
+    ed.addColorStop(0, "rgba(0,0,0,0.16)");
+    ed.addColorStop(0.1, "rgba(0,0,0,0)");
+    ed.addColorStop(0.9, "rgba(0,0,0,0)");
+    ed.addColorStop(1, "rgba(0,0,0,0.16)");
+    g.fillStyle = ed;
+    g.fillRect(0, 0, W, H);
+
+    const tex = (c) => {
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      return t;
+    };
+    return { map: tex(mapC), emissive: emC ? tex(emC) : null };
+  }
+
+  // Shared materials / textures for a town build, cached by colour.
+  function townContext() {
+    const T = THREE;
+    const cache = new Map();
+    const ctx = {
+      mat(color, basic) {
+        const hex = new T.Color(color).getHex();
+        const key = hex + (basic ? "b" : "s");
+        let m = cache.get(key);
+        if (!m) {
+          m = basic ? new T.MeshBasicMaterial({ color: hex }) : new T.MeshStandardMaterial({ color: hex, roughness: 0.9, metalness: 0 });
+          cache.set(key, m);
+        }
+        return m;
+      },
+      awnings: new Map(),
+      awning(accIdx) {
+        let m = this.awnings.get(accIdx);
+        if (!m) {
+          const a = TownGen.PALETTES[accIdx].accent;
+          const t = canvasTexture(64, 16, (g, w, h) => {
+            for (let i = 0; i < 8; i++) {
+              g.fillStyle = i % 2 ? "#f3ead2" : a;
+              g.fillRect(i * 8, 0, 8, h);
+            }
+            g.fillStyle = "rgba(0,0,0,0.18)";
+            g.fillRect(0, h - 3, w, 3);
+          });
+          t.wrapS = t.wrapT = T.ClampToEdgeWrapping;
+          m = new T.MeshStandardMaterial({ map: t, roughness: 0.85 });
+          this.awnings.set(accIdx, m);
+        }
+        return m;
+      },
+    };
+    return ctx;
+  }
+
+  // One building: textured box front, gable/hip/spire/shed/flat roof, chimneys, awning.
+  // Local frame: x centred on the building, z = 0 on the facade, depth runs to -z.
+  function buildBuilding(spec, layer, ctx) {
+    const T = THREE;
+    const pal = TownGen.PALETTES[spec.pal];
+    const basic = layer.basic;
+    const dimC = new T.Color(TOWN_DIM);
+    const tex = drawFacade(spec, layer.ppu, layer.detail, layer.dim, !basic);
+    const front = basic
+      ? new T.MeshBasicMaterial({ map: tex.map })
+      : new T.MeshStandardMaterial({ map: tex.map, emissiveMap: tex.emissive, emissive: 0xffffff, emissiveIntensity: 1.1, roughness: 0.92, metalness: 0 });
+    const sideCol = new T.Color(pal.wall).multiplyScalar(0.55).lerp(dimC, layer.dim);
+    const roofCol = new T.Color(pal.roof).lerp(dimC, layer.dim);
+    const trimCol = new T.Color(pal.trim).multiplyScalar(0.8).lerp(dimC, layer.dim);
+    const side = ctx.mat(sideCol, basic);
+    const roofM = ctx.mat(roofCol, basic);
+    const trimM = ctx.mat(trimCol, basic);
+    const w = spec.w;
+    const h = spec.h;
+    const D = spec.depth;
+
+    const g = new T.Group();
+    const body = new T.Mesh(new T.BoxGeometry(w, h, D), [side, side, roofM, roofM, front, side]);
+    body.position.set(0, h / 2, -D / 2);
+    g.add(body);
+
+    const roof = new T.Group();
+    roof.position.y = h;
+    g.add(roof);
+    let baseY = 0.3; // where chimneys stand
+    const prism = (shape, depth, mats) => {
+      const geo = new T.ExtrudeGeometry(shape, { depth: depth, bevelEnabled: false });
+      geo.translate(0, 0, -(D + 0.2));
+      return new T.Mesh(geo, mats);
+    };
+    if (spec.roof === "gable") {
+      const sh = new T.Shape();
+      sh.moveTo(-w / 2 - 0.18, 0);
+      sh.lineTo(w / 2 + 0.18, 0);
+      sh.lineTo(0, spec.roofH);
+      sh.closePath();
+      roof.add(prism(sh, D + 0.4, [side, roofM]));
+      baseY = spec.roofH * 0.45;
+      if (!basic && spec.lit[spec.floors - 1][0]) {
+        const att = new T.Mesh(new T.PlaneGeometry(0.42, 0.52), new T.MeshBasicMaterial({ color: 0xffc66a, fog: true }));
+        att.position.set(0, spec.roofH * 0.32 + 0.26, 0.203);
+        roof.add(att);
+      }
+    } else if (spec.roof === "shed") {
+      const sh = new T.Shape();
+      sh.moveTo(-w / 2 - 0.15, 0);
+      sh.lineTo(w / 2 + 0.15, 0);
+      sh.lineTo(w / 2 + 0.15, spec.roofH);
+      sh.closePath();
+      roof.add(prism(sh, D + 0.4, [side, roofM]));
+      baseY = spec.roofH * 0.3;
+    } else if (spec.roof === "hip" || spec.roof === "spire") {
+      const geo = new T.ConeGeometry(1, spec.roofH, 4, 1);
+      geo.rotateY(Math.PI / 4);
+      const cone = new T.Mesh(geo, roofM);
+      cone.scale.set(w * 0.75 * 1.04, 1, D * 0.75 * 1.04);
+      cone.position.set(0, spec.roofH / 2, -D / 2);
+      roof.add(cone);
+      baseY = spec.roof === "spire" ? 0 : spec.roofH * 0.3;
+      if (spec.roof === "spire") {
+        const fin = new T.Mesh(new T.SphereGeometry(0.12, 8, 6), ctx.mat(0xe4b84f, true));
+        fin.position.set(0, spec.roofH + 0.08, -D / 2);
+        roof.add(fin);
+      }
+    } else {
+      const cap = new T.Mesh(new T.BoxGeometry(w + 0.16, 0.34, D + 0.16), trimM);
+      cap.position.set(0, 0.17, -D / 2 + 0.04);
+      roof.add(cap);
+      baseY = 0.34;
+    }
+    for (const c of spec.chimneys) {
+      if (spec.roof === "spire") break;
+      const ch = new T.Mesh(new T.BoxGeometry(0.42, c.h, 0.42), ctx.mat(new T.Color(0x6a4a44).lerp(dimC, layer.dim), basic));
+      ch.position.set((c.u - 0.5) * w, baseY + c.h / 2 - 0.05, -D * 0.4);
+      roof.add(ch);
+      const top = new T.Mesh(new T.BoxGeometry(0.54, 0.1, 0.54), trimM);
+      top.position.set((c.u - 0.5) * w, baseY + c.h - 0.02, -D * 0.4);
+      roof.add(top);
+    }
+
+    if (spec.awning && layer.detail >= 2) {
+      const aw = new T.Mesh(new T.BoxGeometry(w * 0.88, 0.07, 1.05), ctx.awning(spec.accent));
+      aw.rotation.x = 0.42;
+      aw.position.set(0, TownGen.FLOOR_H * 0.78, 0.46);
+      g.add(aw);
+      const val = new T.Mesh(new T.BoxGeometry(w * 0.88, 0.16, 0.05), ctx.awning(spec.accent));
+      val.position.set(0, TownGen.FLOOR_H * 0.78 - 0.4, 0.93);
+      g.add(val);
+    }
+    return g;
+  }
+
+  // Street furniture. All local: x centred, y up from the ground it stands on.
+  function buildProp(p, ctx, dark) {
+    const T = THREE;
+    const g = new T.Group();
+    const m = (c, basic) => ctx.mat(new T.Color(c).multiplyScalar(dark || 1), basic);
+    const add = (geo, mat, x, y, z) => {
+      const o = new T.Mesh(geo, mat);
+      o.position.set(x || 0, y || 0, z || 0);
+      g.add(o);
+      return o;
+    };
+    const iron = m(0x2b2833);
+    const wood = m(0x6b4426);
+    switch (p.type) {
+      case "lamp": {
+        add(new T.CylinderGeometry(0.2, 0.26, 0.4, 8), iron, 0, 0.2, 0);
+        add(new T.CylinderGeometry(0.06, 0.09, 3.0, 8), iron, 0, 1.6, 0);
+        add(new T.BoxGeometry(0.55, 0.07, 0.07), iron, 0.26, 3.05, 0);
+        add(new T.BoxGeometry(0.3, 0.42, 0.3), ctx.mat(0xffd58a, true), 0.52, 2.82, 0);
+        const cap = add(new T.ConeGeometry(0.27, 0.22, 4), iron, 0.52, 3.14, 0);
+        cap.rotation.y = Math.PI / 4;
+        const phase = p.variant % 2;
+        const glow = new T.Sprite(ctx.lampGlow[phase]);
+        glow.scale.set(2.6, 2.6, 1);
+        glow.position.set(0.52, 2.82, 0.1);
+        g.add(glow);
+        const pool = add(new T.PlaneGeometry(1, 1), ctx.lampPool[phase], 0.52, 0.04, 0.2);
+        pool.rotation.x = -Math.PI / 2;
+        pool.scale.set(5.2, 2.0, 1);
+        break;
+      }
+      case "tree": {
+        add(new T.CylinderGeometry(0.14, 0.22, 1.7, 7), wood, 0, 0.85, 0);
+        const cols = [0xc9632c, 0xb8862b, 0x6d8a3c, 0xb8453a];
+        const fol = m(cols[p.variant % 4]);
+        const blob = (r, x, y, z) => {
+          const b = add(new T.IcosahedronGeometry(r, 1), fol, x, y, z);
+          b.scale.y = 0.85;
+        };
+        blob(0.95, 0, 2.35, 0);
+        blob(0.7, 0.55, 2.05, 0.15);
+        blob(0.65, -0.55, 2.15, -0.1);
+        blob(0.6, 0.05, 2.95, 0);
+        break;
+      }
+      case "bench":
+        add(new T.BoxGeometry(1.5, 0.08, 0.5), wood, 0, 0.46, 0);
+        add(new T.BoxGeometry(1.5, 0.42, 0.06), wood, 0, 0.78, -0.22);
+        add(new T.BoxGeometry(0.08, 0.46, 0.45), iron, -0.62, 0.23, 0);
+        add(new T.BoxGeometry(0.08, 0.46, 0.45), iron, 0.62, 0.23, 0);
+        break;
+      case "signpost":
+        add(new T.CylinderGeometry(0.05, 0.06, 2.3, 6), iron, 0, 1.15, 0);
+        add(new T.BoxGeometry(0.95, 0.24, 0.05), m(0xd9a441), 0.4, 2.1, 0.04);
+        add(new T.BoxGeometry(0.8, 0.24, 0.05), m(0x8fb0d0), -0.34, 1.78, 0.04);
+        break;
+      case "barrel": {
+        add(new T.CylinderGeometry(0.34, 0.28, 0.78, 12), wood, 0, 0.39, 0);
+        add(new T.CylinderGeometry(0.355, 0.355, 0.05, 12), iron, 0, 0.2, 0);
+        add(new T.CylinderGeometry(0.355, 0.355, 0.05, 12), iron, 0, 0.58, 0);
+        break;
+      }
+      case "bush": {
+        const b = add(new T.IcosahedronGeometry(0.55, 1), m(0x587a3c), 0, 0.42, 0);
+        b.scale.set(1.3, 0.85, 1);
+        break;
+      }
+      case "crate":
+        add(new T.BoxGeometry(0.72, 0.72, 0.72), wood, 0, 0.36, 0);
+        add(new T.BoxGeometry(0.76, 0.09, 0.76), m(0x4a2f1a), 0, 0.06, 0);
+        add(new T.BoxGeometry(0.76, 0.09, 0.76), m(0x4a2f1a), 0, 0.66, 0);
+        if (p.variant % 2) add(new T.BoxGeometry(0.5, 0.5, 0.5), m(0x7a5230), 0.1, 0.97, 0);
+        break;
+      case "post":
+        add(new T.BoxGeometry(0.16, 0.95, 0.16), wood, 0, 0.47, 0);
+        add(new T.SphereGeometry(0.1, 8, 6), wood, 0, 1.0, 0);
+        add(new T.BoxGeometry(0.16, 0.95, 0.16), wood, 1.0, 0.47, 0);
+        add(new T.BoxGeometry(1.0, 0.07, 0.06), iron, 0.5, 0.8, 0);
+        break;
+      case "hydrant":
+        add(new T.CylinderGeometry(0.15, 0.18, 0.55, 8), m(0xb02a2a), 0, 0.28, 0);
+        add(new T.SphereGeometry(0.17, 8, 6), m(0xb02a2a), 0, 0.58, 0);
+        add(new T.BoxGeometry(0.4, 0.1, 0.1), m(0x8a1f1f), 0, 0.4, 0);
+        break;
+      case "sack": {
+        const s = add(new T.SphereGeometry(0.38, 10, 8), m(0xb59a6a), 0, 0.3, 0);
+        s.scale.set(1, 0.8, 0.9);
+        break;
+      }
+      case "cart": {
+        add(new T.BoxGeometry(1.4, 0.3, 0.8), wood, 0, 0.55, 0);
+        add(new T.BoxGeometry(1.4, 0.3, 0.06), m(0x4a2f1a), 0, 0.8, 0.37);
+        for (const x of [-0.5, 0.5]) {
+          const wl = add(new T.CylinderGeometry(0.3, 0.3, 0.07, 12), iron, x, 0.3, 0.45);
+          wl.rotation.x = Math.PI / 2;
+        }
+        add(new T.BoxGeometry(0.9, 0.05, 0.05), wood, -1.0, 0.5, 0);
+        break;
+      }
+    }
+    g.scale.setScalar(p.scale);
+    g.position.x = p.x;
+    return g;
+  }
+
+  // The street: round-cobble road and paving slabs, painted as tileable canvases.
+  function makeCobbleTexture() {
+    return canvasTexture(512, 256, (g, w, h) => {
+      const rnd = lcg(91);
+      g.fillStyle = "#1f1a2b";
+      g.fillRect(0, 0, w, h);
+      const rows = 8;
+      const rh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        const per = 8;
+        const sw = w / per;
+        for (let c = -1; c <= per; c++) {
+          const x = c * sw + (r % 2) * (sw / 2);
+          const v = 96 + Math.round((rnd() - 0.5) * 34);
+          const warm = Math.round((rnd() - 0.4) * 14);
+          g.fillStyle = "rgb(" + (v + warm) + "," + (v - 4) + "," + (v + 14) + ")";
+          const rr = 6;
+          const x0 = x + 3;
+          const y0 = r * rh + 3;
+          const ww = sw - 6;
+          const hh = rh - 6;
+          g.beginPath();
+          g.moveTo(x0 + rr, y0);
+          g.arcTo(x0 + ww, y0, x0 + ww, y0 + hh, rr);
+          g.arcTo(x0 + ww, y0 + hh, x0, y0 + hh, rr);
+          g.arcTo(x0, y0 + hh, x0, y0, rr);
+          g.arcTo(x0, y0, x0 + ww, y0, rr);
+          g.fill();
+          g.fillStyle = "rgba(255,255,255,0.08)";
+          g.fillRect(x0 + 4, y0 + 2, ww - 8, 3);
+        }
+      }
+    });
+  }
+
+  function makeSlabTexture() {
+    return canvasTexture(512, 256, (g, w, h) => {
+      const rnd = lcg(133);
+      g.fillStyle = "#2c2638";
+      g.fillRect(0, 0, w, h);
+      const cols = 6;
+      const rows = 3;
+      const sw = w / cols;
+      const sh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = -1; c <= cols; c++) {
+          const x = c * sw + (r % 2) * (sw / 2);
+          const v = 132 + Math.round((rnd() - 0.5) * 22);
+          g.fillStyle = "rgb(" + (v + 8) + "," + v + "," + (v + 10) + ")";
+          g.fillRect(x + 2, r * sh + 2, sw - 4, sh - 4);
+        }
+      }
+      for (let i = 0; i < 700; i++) {
+        g.fillStyle = rnd() < 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.08)";
+        g.fillRect(rnd() * w, rnd() * h, 2, 2);
+      }
+    });
+  }
+
+  // Dusk sky: gradient by world elevation (deg), painted onto a narrow tall canvas
+  // whose rows map to the camera's vertical span, so the horizon glow sits on the
+  // real horizon whatever the camera's pitch. Returns the colour for an elevation.
+  const SKY_STOPS = [
+    [-40, [60, 40, 78]],
+    [-4, [226, 138, 140]],
+    [0, [250, 172, 132]],
+    [4, [240, 140, 150]],
+    [9, [190, 112, 168]],
+    [16, [118, 82, 160]],
+    [30, [52, 44, 112]],
+    [60, [26, 24, 70]],
+  ];
+  function skyColor(elev) {
+    for (let i = 1; i < SKY_STOPS.length; i++) {
+      if (elev <= SKY_STOPS[i][0]) {
+        const a = SKY_STOPS[i - 1];
+        const b = SKY_STOPS[i];
+        const t = (elev - a[0]) / (b[0] - a[0]);
+        return "rgb(" + a[1].map((v, k) => Math.round(v + (b[1][k] - v) * t)).join(",") + ")";
+      }
+    }
+    const last = SKY_STOPS[SKY_STOPS.length - 1][1];
+    return "rgb(" + last.join(",") + ")";
   }
 
   /* ---------- placeholder fighters ---------- */
@@ -831,15 +1477,27 @@
       this.hookOff = { x: 0, y: 0.78, z: -0.43 }; // the belt hook, relative to the knight's feet
       this.hookWorld = { x: 0, y: 0, z: 0 };
 
+      // which level: ?level=town|hall, else whatever was played last
+      const wantLevel = new URLSearchParams(window.location.search).get("level");
+      this.level = wantLevel === "town" || wantLevel === "hall" ? wantLevel : readLevel();
+      this.town = null;
+
       this.setupRenderer();
       this.buildHall();
       this.buildFighters();
       this.buildTow();
       this.buildBars();
+      this.applyLevel(false);
 
       this.el.best.textContent = this.best;
       this.listen(this.el.menu, "click", () => {
         if (typeof window.returnToMenu === "function") window.returnToMenu();
+      });
+      this.listen(this.el.level, "click", () => this.setLevel(this.level === "town" ? "hall" : "town"));
+      this.listen(window, "keydown", (e) => {
+        if ((e.key === "l" || e.key === "L") && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.setLevel(this.level === "town" ? "hall" : "town");
+        }
       });
       this.frame = this.frame.bind(this);
       this.raf = requestAnimationFrame(this.frame);
@@ -875,10 +1533,16 @@
       this.camera = new THREE.PerspectiveCamera(36, 1, 0.1, 200);
       this.camTarget = new THREE.Vector3(0.1, 1.45, 0);
 
-      this.scene.add(new THREE.HemisphereLight(0xb8c0f0, 0x4a3550, 1.0));
-      const key = new THREE.DirectionalLight(0xffd9a8, 1.5);
-      key.position.set(-4, 9, 7);
-      this.scene.add(key);
+      this.scene.add(this.camera); // the town's sky rides on the camera
+      this.hemi = new THREE.HemisphereLight(0xb8c0f0, 0x4a3550, 1.0);
+      this.scene.add(this.hemi);
+      this.keyLight = new THREE.DirectionalLight(0xffd9a8, 1.5);
+      this.keyLight.position.set(-4, 9, 7);
+      this.scene.add(this.keyLight);
+      // low sun behind the town's skyline: a warm rim on the fighters (off in the hallway)
+      this.rimLight = new THREE.DirectionalLight(0xff9a6a, 0);
+      this.rimLight.position.set(9, 3, -6);
+      this.scene.add(this.rimLight);
       this.fightLight = new THREE.PointLight(0xff9a50, 26, 13, 2);
       this.fightLight.position.set(0.1, 3.1, 2.4);
       this.scene.add(this.fightLight);
@@ -904,16 +1568,21 @@
       // cos(az) of its length on screen, so the framing width shrinks to match.
       const tanV = Math.tan((this.camera.fov * Math.PI) / 360);
       const portrait = this.camera.aspect < 1;
-      const az = (CAM_AZIMUTH_DEG * Math.PI) / 180;
+      const town = this.level === "town";
+      // the town is shot dead side-on (az 0) so the buildings slide past in parallax
+      const az = town ? 0 : (CAM_AZIMUTH_DEG * Math.PI) / 180;
       // (portrait also slides the view left a little so Sir Fish's cart, which
       // trails the knight, stays on screen beside him)
-      const halfW = (portrait ? 4.9 : 5.8) * Math.cos(az) + 1.3;
+      const halfW = town ? (portrait ? 6.4 : 9.6) : (portrait ? 4.9 : 5.8) * Math.cos(az) + 1.3;
       const halfH = 4.0;
       const dist = Math.max(halfW / (tanV * this.camera.aspect), halfH / tanV);
       // a portrait phone has height to spare, so look down on the diorama more
-      const pitch = ((portrait ? 26 : 17) * Math.PI) / 180;
+      const pitch = (town ? (portrait ? 11 : 5) : portrait ? 26 : 17) * Math.PI / 180;
       const tgt = this.camTarget.clone();
+      if (town) tgt.y = portrait ? 5.6 : 3.1; // the street sits low in the frame, the skyline above it
       if (portrait) tgt.x -= 0.8;
+      this.dist = dist;
+      this.pitch = pitch;
       this.camera.position.set(
         tgt.x - Math.sin(az) * Math.cos(pitch) * dist,
         tgt.y + Math.sin(pitch) * dist,
@@ -925,12 +1594,16 @@
       this.camBase = this.camera.position.clone();
       this.camRight = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0);
       this.camUp = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1);
+      if (town && this.town) this.layoutTown();
     }
 
     /* ----- the diorama hallway ----- */
 
     buildHall() {
-      const S = this.scene;
+      // everything hallway-specific lives in one group so the town can swap it out
+      const S = new THREE.Group();
+      this.hallGroup = S;
+      this.scene.add(S);
       const aniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
 
       const floorTex = makeFloorTexture();
@@ -1080,8 +1753,274 @@
     }
 
     addProp(obj, x0) {
-      this.scene.add(obj);
+      this.hallGroup.add(obj);
       this.props.push({ obj: obj, x0: x0 });
+    }
+
+    /* ----- levels: the hallway and the town ----- */
+
+    setLevel(name) {
+      if (name === this.level) return;
+      this.level = name;
+      writeLevel(name);
+      this.applyLevel(true);
+    }
+
+    // Swap environments: the hallway slab and the town are separate groups that
+    // share the fighters, the tow, the ragdoll and all the effects. Only the
+    // scenery, the lighting and the camera change.
+    applyLevel(flash) {
+      let town = this.level === "town";
+      if (town && !this.town) {
+        try {
+          this.buildTown();
+        } catch (err) {
+          console.error("Riffle & Raid: the town failed to build, staying in the hallway.", err);
+          this.level = "hall";
+          town = false;
+        }
+      }
+      this.hallGroup.visible = !town;
+      if (this.town) this.town.visible = town;
+      if (this.sky) this.sky.visible = town;
+      this.scene.fog = town ? this.townFog : null;
+      this.hemi.color.set(town ? 0xffcdb8 : 0xb8c0f0);
+      this.hemi.groundColor.set(town ? 0x3c3458 : 0x4a3550);
+      this.hemi.intensity = town ? 1.1 : 1.0;
+      this.keyLight.color.set(town ? 0xffd2b0 : 0xffd9a8);
+      this.keyLight.intensity = town ? 1.5 : 1.5;
+      this.keyLight.position.set(town ? -5 : -4, town ? 6 : 9, town ? 9 : 7);
+      this.rimLight.intensity = town ? 1.7 : 0;
+      this.camera.far = town ? 2600 : 200;
+      this.el.level.textContent = town ? "Town ⇄" : "Hallway ⇄";
+      this.resize();
+      if (flash && !this.calm) this.flashA = 0.55;
+    }
+
+    buildTown() {
+      const T = THREE;
+      const coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+      const ti = coarse ? 1 : 0;
+      const aniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      const group = new T.Group();
+      group.visible = false;
+      this.scene.add(group);
+      this.town = group;
+      this.townFog = new T.Fog(TOWN_FOG, 14, 150);
+      const ctx = townContext();
+      this.townCtx = ctx;
+
+      // lamp light: two phases of glow + ground pool, so the lamps flicker out of step
+      const glowTex = makeGlowTexture("rgba(255,200,110,0.95)", "rgba(255,150,50,0)");
+      const poolTex = makeGlowTexture("rgba(255,190,100,0.55)", "rgba(255,150,50,0)");
+      ctx.lampGlow = [0, 1].map(
+        () => new T.SpriteMaterial({ map: glowTex, blending: T.AdditiveBlending, transparent: true, depthWrite: false, fog: false })
+      );
+      ctx.lampPool = [0, 1].map(
+        () => new T.MeshBasicMaterial({ map: poolTex, blending: T.AdditiveBlending, transparent: true, depthWrite: false, fog: false })
+      );
+
+      // the street: cobbled road, a raised paved walk behind it, the dark ground beyond
+      const ground = new T.Group();
+      group.add(ground);
+      this.townGround = ground;
+      const cobble = makeCobbleTexture();
+      cobble.anisotropy = aniso;
+      cobble.repeat.set(160 / ROAD_TILE_X, 2);
+      const slab = makeSlabTexture();
+      slab.anisotropy = aniso;
+      slab.repeat.set(160 / ROAD_TILE_X, 1);
+      this.roadTex = cobble;
+      this.slabTex = slab;
+      const road = new T.Mesh(new T.PlaneGeometry(160, 9.1), new T.MeshStandardMaterial({ map: cobble, roughness: 0.95 }));
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(0, 0, 1.95);
+      ground.add(road);
+      const walk = new T.Mesh(new T.PlaneGeometry(160, 4.4), new T.MeshStandardMaterial({ map: slab, roughness: 0.9 }));
+      walk.rotation.x = -Math.PI / 2;
+      walk.position.set(0, 0.14, -4.8);
+      ground.add(walk);
+      const curb = new T.Mesh(new T.PlaneGeometry(160, 0.14), new T.MeshStandardMaterial({ color: 0x70687e, roughness: 0.9 }));
+      curb.position.set(0, 0.07, -2.6);
+      ground.add(curb);
+      const far = new T.Mesh(new T.PlaneGeometry(2600, 2600), new T.MeshStandardMaterial({ color: 0x2b2238, roughness: 1 }));
+      far.rotation.x = -Math.PI / 2;
+      far.position.set(0, -0.03, -1280);
+      group.add(far);
+
+      // parallax layers, back to front: far skyline, mid row, near shopfronts, the
+      // curb (lamps, trees, benches) and a few low things in front of the fighters
+      this.townLayers = [];
+      const addLayer = (id, k, y, P, proto) => {
+        const L = { id: id, k: k, y: y, s: 1 + k, P: P, proto: proto, group: new T.Group(), made: new Set() };
+        group.add(L.group);
+        this.townLayers.push(L);
+      };
+      for (const cfg of TOWN_LAYERS) {
+        const spec = TownGen.generateLayer(cfg.seed, TownGen.PRESETS[cfg.preset]);
+        const lcfg = { ppu: cfg.ppu[ti], dim: cfg.dim, basic: cfg.basic, detail: spec.detail };
+        const proto = new T.Group();
+        for (const b of spec.buildings) {
+          const bm = buildBuilding(b, lcfg, ctx);
+          bm.position.x = b.x + b.w / 2;
+          proto.add(bm);
+        }
+        addLayer(cfg.id, cfg.k, 0, spec.period, proto);
+      }
+      for (const cfg of [CURB_LAYER, FORE_LAYER]) {
+        const out = TownGen.generateProps(cfg.seed, { period: cfg.period, count: cfg.count, set: cfg.set, lampEvery: cfg.lampEvery });
+        const proto = new T.Group();
+        for (const p of out.props) proto.add(buildProp(p, ctx, cfg.id === "fore" ? 0.55 : 1));
+        addLayer(cfg.id, cfg.k, cfg.y, cfg.period, proto);
+      }
+      this.buildSky();
+    }
+
+    // Enough copies of a layer's period to cover the view either side of centre.
+    fillLayer(L, half) {
+      const J = Math.ceil(half / L.P);
+      for (let j = -J; j <= J; j++) {
+        if (L.made.has(j)) continue;
+        L.made.add(j);
+        const c = L.proto.clone();
+        c.position.x = j * L.P;
+        L.group.add(c);
+      }
+    }
+
+    layoutTown() {
+      const dist = this.dist;
+      const tanV = Math.tan((this.camera.fov * Math.PI) / 360);
+      const half = dist * tanV * this.camera.aspect + 2.5;
+      for (const L of this.townLayers) {
+        L.group.scale.setScalar(L.s);
+        L.group.position.set(L.group.position.x, L.y, -L.k * dist);
+        this.fillLayer(L, half);
+      }
+      // the street grows with the camera distance (portrait pulls back a long way)
+      const zk = dist / REF_DIST;
+      this.townGround.scale.z = zk;
+      this.roadTex.repeat.y = (9.1 * zk) / 4.5;
+      this.slabTex.repeat.y = (4.4 * zk) / 4.5;
+      this.townFog.near = dist * 1.15;
+      this.townFog.far = dist * 12;
+      this.layoutSky();
+    }
+
+    syncTown(dt, sc) {
+      for (const L of this.townLayers) L.group.position.x = -(sc % (L.s * L.P));
+      const off = (sc / ROAD_TILE_X) % 1;
+      this.roadTex.offset.x = off;
+      this.slabTex.offset.x = off;
+      const t = this.time;
+      for (let i = 0; i < 2; i++) {
+        const f = 0.84 + 0.08 * Math.sin(t * 7 + i * 2.1) + 0.05 * Math.sin(t * 19 + i * 5.3);
+        this.townCtx.lampGlow[i].opacity = f;
+        this.townCtx.lampPool[i].opacity = f * 0.9;
+      }
+      this.syncSky(sc);
+    }
+
+    /* ----- the town's sky: gradient, low sun, drifting clouds (all ride the camera) ----- */
+
+    buildSky() {
+      const T = THREE;
+      const sky = new T.Group();
+      sky.visible = false;
+      this.camera.add(sky);
+      this.sky = sky;
+      this.skyTex = canvasTexture(8, 512, () => {});
+      this.skyTex.wrapS = this.skyTex.wrapT = T.ClampToEdgeWrapping;
+      this.skyMesh = new T.Mesh(
+        new T.PlaneGeometry(1, 1),
+        new T.MeshBasicMaterial({ map: this.skyTex, depthTest: false, depthWrite: false, fog: false })
+      );
+      this.skyMesh.renderOrder = -100;
+      this.skyMesh.frustumCulled = false;
+      sky.add(this.skyMesh);
+
+      const mkSprite = (inner, outer) =>
+        new T.Sprite(
+          new T.SpriteMaterial({
+            map: makeGlowTexture(inner, outer),
+            blending: T.AdditiveBlending,
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+          })
+        );
+      this.sunGlow = mkSprite("rgba(255,196,130,0.85)", "rgba(255,120,90,0)");
+      this.sunCore = mkSprite("rgba(255,246,214,1)", "rgba(255,214,150,0)");
+      sky.add(this.sunGlow, this.sunCore);
+
+      const cloudTex = canvasTexture(256, 64, (g, w, h) => {
+        const rnd = lcg(77);
+        for (let i = 0; i < 8; i++) {
+          const x = w * (0.1 + 0.11 * i);
+          const y = h * (0.55 + (rnd() - 0.5) * 0.25);
+          const r = 18 + rnd() * 16;
+          const gr = g.createRadialGradient(x, y, 0, x, y, r);
+          gr.addColorStop(0, "rgba(255,255,255,0.9)");
+          gr.addColorStop(1, "rgba(255,255,255,0)");
+          g.fillStyle = gr;
+          g.fillRect(0, 0, w, h);
+        }
+      });
+      this.clouds = [];
+      const rnd = lcg(31);
+      for (let i = 0; i < 8; i++) {
+        const sp = new T.Sprite(
+          new T.SpriteMaterial({
+            map: cloudTex,
+            color: i % 3 ? 0xffb8a8 : 0x9a74b0,
+            transparent: true,
+            opacity: 0.5 + rnd() * 0.15,
+            depthWrite: false,
+            fog: false,
+          })
+        );
+        sky.add(sp);
+        this.clouds.push({ sp: sp, u0: rnd(), elev: 5 + rnd() * 13, w: 0.34 + rnd() * 0.3, speed: 0.004 + rnd() * 0.006 });
+      }
+    }
+
+    layoutSky() {
+      const R = 900;
+      const tanV = Math.tan((this.camera.fov * Math.PI) / 360);
+      const hv = R * tanV * 1.04;
+      const hw = hv * this.camera.aspect;
+      this.skyR = R;
+      this.skyHW = hw;
+      this.skyMesh.position.set(0, 0, -R);
+      this.skyMesh.scale.set(hw * 2, hv * 2, 1);
+      const c = this.skyTex.image;
+      const g = c.getContext("2d");
+      const pitchDeg = (this.pitch * 180) / Math.PI;
+      const rows = c.height;
+      for (let i = 0; i < rows; i++) {
+        const y = hv - ((i + 0.5) / rows) * 2 * hv; // camera-local height of this row
+        g.fillStyle = skyColor((Math.atan(y / R) * 180) / Math.PI - pitchDeg);
+        g.fillRect(0, i, c.width, 1);
+      }
+      this.skyTex.needsUpdate = true;
+      // sun low on the right, just above the skyline
+      const sy = R * Math.tan(((3 * Math.PI) / 180) + this.pitch);
+      this.sunGlow.position.set(hw * 0.5, sy, -R * 0.99);
+      this.sunGlow.scale.set(R * 0.34, R * 0.34, 1);
+      this.sunCore.position.set(hw * 0.5, sy, -R * 0.985);
+      this.sunCore.scale.set(R * 0.07, R * 0.07, 1);
+      for (const cl of this.clouds) {
+        cl.sp.scale.set(R * cl.w, R * cl.w * 0.2, 1);
+        cl.y = R * Math.tan(((cl.elev * Math.PI) / 180) + this.pitch);
+      }
+    }
+
+    syncSky(sc) {
+      const span = this.skyHW * 2 * 1.5;
+      for (const cl of this.clouds) {
+        const u = (((cl.u0 - this.time * cl.speed - sc * 0.0007) % 1) + 1) % 1;
+        cl.sp.position.set((u - 0.5) * span, cl.y, -this.skyR * 0.97);
+      }
     }
 
     /* ----- fighters ----- */
@@ -1672,6 +2611,12 @@
 
     syncScenery(dt) {
       const sc = this.world.scroll;
+      if (this.level === "town") {
+        this.syncTown(dt, sc);
+        this.fightLight.intensity =
+          22 + Math.sin(this.time * 9) * 1.2 + Math.sin(this.time * 23) * 0.7 + (this.fightLight.userData.kick || 0) * 70;
+        return;
+      }
       this.floorTex.offset.x = sc / PERIOD;
       this.wallTex.offset.x = sc / PERIOD;
       this.frontTex.offset.x = sc / PERIOD;
@@ -1837,6 +2782,7 @@
         const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
         mats.forEach((m) => {
           if (m.map) m.map.dispose();
+          if (m.emissiveMap) m.emissiveMap.dispose();
           m.dispose();
         });
       });
