@@ -1306,6 +1306,34 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     gravity), teal sparks and glow; gold still drops (the economy is unchanged). The GLB is optional and loaded
     on demand (`ensureBones`, GLTFLoader via the page's import map): if it fails, or with `?foe=orc`, the mix
     falls back to orcs only; `?foe=skeleton` forces ghosts (handy for screenshots).
+  - **Sir Fish and his tow** (`src/hallway-combat/tow.js`, pure: UMD `window.HallwayCombatTow` /
+    `module.exports`, `test/hallway-combat-tow.test.js`, 7 tests). A goldfish in a glass bowl sits on a tall thin rod
+    on a wheeled cart (`buildCart`), towed by a ~six-foot metal chain clipped to a hook on Sir Cleave's belt
+    (`knightRig.hook`, back-wall side). **Sizing:** Sir Cleave is ~2.2 units tall without his plume, call that six
+    feet, so one foot is `FT` = 0.37 units and the chain is `6 * FT` = 2.2 units, 14 segments. **The sim runs in the
+    floor frame**: the knight never moves in x (the hallway scrolls), so the view feeds `knight.x + scroll + hookOff`
+    and draws everything at `x - scroll`; `stepTow()` runs inside the 1/60 loop in `tick` (so hit-stop and slow-mo
+    freeze/slow it with everything else) and `measureHook()` (after `pose()`) reads the hook's real world position for
+    the next steps and the first drawn link. The chain is position-based dynamics (predict, 7 constraint passes x 4
+    substeps) with gravity, floor drag, and a push-out from the cart's chassis box; link 0 is the kinematic hook, the
+    last point is the hitch ring on the tongue. The cart is one heavy particle (mass 28 links) with rolling
+    resistance (so when the knight stops to fight it coasts ~0.6 units and settles with the chain draped, never
+    reaching him), a weak lane spring toward `laneZ` -1.05 (beside the knight, on the back-wall side, clear of the
+    pillars and of the orc) and caster-style steering (the tongue swings to face the way it is being dragged).
+    Chain links are one `InstancedMesh` of oval tori, alternate links turned a quarter; wheels roll off
+    `cart.wheel`.
+    **Sir Fish cannot fall, by construction, not tuning:** the cart has no pitch/roll degrees of freedom and is
+    pinned to the floor (the hitch's y is reset every constraint pass, so the chain's vertical pull is discarded and
+    nothing can lift or flip it); the only thing that leans is the rod, a cosmetic damped spring pushed by the cart's
+    acceleration and **hard-clamped to `swayMax` 0.1 rad (~5.7 degrees)** in any direction; the bowl is rigidly on
+    the mast; a teleported anchor (`resetDist`) re-lays the tow instead of dragging the cart across the map and NaN
+    input is ignored. The test throws 4,000 random yanks (up into the rafters, backwards, sideways), a 10,000-unit
+    teleport and NaN/Infinity at it and asserts the hitch height, finiteness and the lean cap. Keep it that way: any
+    new force goes in as horizontal-only or as sway, never as a cart rotation. The fish orbits and sloshes against the
+    cart's lurches; the plaque ("SIR FISH", `.hc-plate`, projected over the bowl and clamped to the screen edge) is
+    its own nameplate with no health bar (he is never a target). On a portrait phone the camera slides 0.8 units left
+    and frames a bit wider (`resize()`) so the trailing cart stays on screen. Soak: 20+ kills leave scene children
+    flat; the lean cap held.
   - **Next steps the user has in mind:** swap in Kenney models (the ragdoll needs nothing from the model except
     the same limb pivots and `mats[]`), then grow the game one step at a time.
     `window.hallwayCombatGame` is a handle whose `destroy()` takes no arguments; `.game` is the live `Hall`
@@ -1632,6 +1660,7 @@ src/hollow-moon/        Meshy hero + boss GLBs and per-clip animation GLBs
 src/hallway-combat.js   Riffle & Raid (was Hall of Blows) diorama hallway combat, view/HUD/death effects (three.js); window.launchHallwayCombat()
 src/hallway-combat/sim.js  Riffle & Raid combat simulation (pure, also require()-able from Node)
 src/hallway-combat/ragdoll.js  Riffle & Raid explosive-ragdoll integrator: launch, pin joints, burst, poof (pure, also require()-able from Node)
+src/hallway-combat/tow.js  Riffle & Raid: Sir Fish's chain + cart physics, tip-proof by construction (pure, also require()-able from Node)
 src/hallway-combat/skeleton/  bones.glb: the Ghost Skeleton's Meshy bones, baked into chunks (art not drawn at runtime)
 src/night-shift-courier.js  Night Shift Courier action platformer view/HUD/screens (canvas); window.launchNightShiftCourier({leg?})
 src/night-shift-courier/  levels.js (leg builder + the five legs, UMD) and sim.js (pure rules, UMD, unit-tested)
@@ -1862,7 +1891,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
 
 - `node --check src/game.js` (syntax) and, for workflow edits,
   validate the YAML.
-- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Riffle & Raid's combat sim and ragdoll, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
+- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Riffle & Raid's combat sim, ragdoll and tow, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
 - If you touched `games/hourglass-smash/`: `cd games/hourglass-smash && go vet ./sim && go test ./sim` (and rebuild the wasm per its entry to check it still compiles for `js/wasm`).
 - Prefer a quick headless render to confirm no runtime errors when you touch
   `src/game.js`.

@@ -26,6 +26,15 @@
  * later means producing the same handful of pivots — the animation in
  * `pose()` only touches those.
  *
+ * SIR FISH. A goldfish in a bowl rides a wheeled cart behind the knight, on a
+ * tall thin rod, towed by a six-foot metal chain hooked to Sir Cleave's belt.
+ * The chain and cart are simulated for real in src/hallway-combat/tow.js (in
+ * the FLOOR frame: the hallway scrolls under the knight, so the view hands the
+ * sim `knight.x + scroll` and draws everything at `x - scroll`). The cart has
+ * no tilt degrees of freedom and is pinned to the floor, so no force on the
+ * chain can tip it; the rod only ever sways a few degrees (hard-capped in the
+ * sim). Sir Fish gets his own nameplate and is never a target.
+ *
  * Created on demand via window.launchHallwayCombat() so the menu stays first.
  */
 (function () {
@@ -45,6 +54,7 @@
 
   const Sim = window.HallwayCombatSim;
   const Ragdoll = window.HallwayCombatRagdoll;
+  const Tow = window.HallwayCombatTow;
   const BEST_KEY = "hall-of-blows-best"; // pre-rename key, kept so existing bests survive
   const STEP = 1 / 60;
 
@@ -75,6 +85,18 @@
   const MAX_FX = 520;
   const DUST_COLORS = [0xffe08a, 0xffc94d, 0xc9a7ff, 0xfff4cf];
   const GHOST_DUST_COLORS = [0x9ffff0, 0x5cf0dc, 0xe8fffb, 0xb7a6ff]; // a ghost's pieces poof into soul-light
+
+  /* ---------- Sir Fish's cart ---------- */
+
+  const WHEEL_R = 0.17;
+  const MAST_Y = 0.4; // the rod's foot, on the cart deck
+  const ROD_LEN = 1.95; // tall and thin
+  const BOWL_R = 0.42;
+  const BOWL_LIP = 0.75; // rad from the top pole where the glass stops (the open mouth)
+  const BOWL_Y = ROD_LEN + 0.41; // bowl centre, in the mast's frame
+  const WATER_Y = 0.13; // water level above the bowl's centre
+  const PLATE_Y = 3.3; // nameplate anchor, world y
+  const LINK_STRETCH = 1.55; // chain links are ovals, long along the chain
 
   /* ---------- HUD ---------- */
 
@@ -108,6 +130,11 @@
 .hc-bar--knight .hc-bar-fill { background: linear-gradient(#7fe08a, #2fa84a); }
 .hc-bar--orc .hc-bar-fill { background: linear-gradient(#ff8a7a, #d23a2e); }
 .hc-bar--ghost .hc-bar-fill { background: linear-gradient(#c8fff6, #2ec7b0); }
+.hc-plate { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); white-space: nowrap;
+  padding: 3px 10px 4px; border-radius: 6px; border: 1.5px solid #e4b84f; will-change: transform, opacity;
+  background: linear-gradient(#3b2d49, #1d1428); color: #ffe9b8; font-size: 12px; font-weight: 800;
+  letter-spacing: 0.12em; text-transform: uppercase; text-shadow: 0 1px 0 rgba(0,0,0,0.8);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.5), inset 0 0 0 1px rgba(255,255,255,0.08); }
 .hc-dmg { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); font-weight: 900;
   font-size: 30px; letter-spacing: 0.02em; white-space: nowrap;
   -webkit-text-stroke: 4px rgba(20,8,30,0.9); paint-order: stroke fill;
@@ -139,6 +166,7 @@
 @media (max-width: 600px) {
   .hc-bar { width: 84px; }
   .hc-bar-name { font-size: 10px; }
+  .hc-plate { font-size: 10px; padding: 2px 7px 3px; }
   .hc-dmg { font-size: 24px; }
   .hc-dmg--knight { font-size: 21px; }
 }
@@ -401,6 +429,11 @@
     boxAt(r.armO, M, 0.18, 0.5, 0.18, steel, 0, -0.25, 0);
     ballAt(r.armO, M, 0.12, gold, 0, -0.52, 0);
 
+    // the belt hook Sir Fish's chain clips onto, on the back-wall side
+    r.hook = pivot(B, -0.2, 0.78, -0.43);
+    addMesh(r.hook, new THREE.TorusGeometry(0.065, 0.02, 8, 14), stdMat(M, gold, { metalness: 0.4, roughness: 0.4 }), 0, 0, 0);
+    boxAt(r.hook, M, 0.12, 0.1, 0.05, dark, 0, 0.07, 0.03);
+
     r.headY = 2.6;
     return r;
   }
@@ -553,6 +586,113 @@
     return r;
   }
 
+  /* ---------- Sir Fish's cart ---------- */
+
+  // Local frame: +x is the tongue end (the way the cart is towed), +y up. The
+  // wide, low, ballasted chassis is what makes it look unable to tip; the sim
+  // makes that literally true. `mast` carries the rod and the bowl and is the
+  // only thing that ever leans (a few degrees, from the sim's capped sway).
+  function buildCart() {
+    const root = new THREE.Group();
+    const M = [];
+    const iron = 0x2c2a33;
+    const gold = 0xe4b84f;
+    const cart = { root: root, mats: M, wheels: [] };
+    const metal = { metalness: 0.5, roughness: 0.45 };
+
+    boxAt(root, M, 1.24, 0.14, 0.84, iron, 0, 0.3, 0, metal); // chassis
+    boxAt(root, M, 1.12, 0.05, 0.74, 0x5a3b22, 0, 0.375, 0); // plank deck
+    for (const z of [-0.43, 0.43]) boxAt(root, M, 1.2, 0.03, 0.04, gold, 0, 0.33, z, { metalness: 0.4, roughness: 0.5 });
+    for (const z of [-0.27, 0.27]) {
+      boxAt(root, M, 0.34, 0.16, 0.2, 0x3a3846, -0.36, 0.49, z, metal); // ballast blocks
+      boxAt(root, M, 0.36, 0.03, 0.22, gold, -0.36, 0.58, z, { metalness: 0.4, roughness: 0.5 });
+    }
+    for (const [x, z] of [[0.42, 0.47], [0.42, -0.47], [-0.42, 0.47], [-0.42, -0.47]]) {
+      const wp = pivot(root, x, WHEEL_R, z);
+      addMesh(wp, new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.11, 18), stdMat(M, 0x1c1a22, { roughness: 0.9 })).rotation.x = Math.PI / 2;
+      addMesh(wp, new THREE.CylinderGeometry(0.08, 0.08, 0.125, 10), stdMat(M, gold, { metalness: 0.4, roughness: 0.45 })).rotation.x = Math.PI / 2;
+      boxAt(wp, M, 0.27, 0.035, 0.125, 0x6d6580, 0, 0, 0); // spokes, so the rolling reads
+      boxAt(wp, M, 0.035, 0.27, 0.125, 0x6d6580, 0, 0, 0);
+      cart.wheels.push(wp);
+    }
+    // the tongue and its ring: the chain's last link hangs here (sim: hitchX 0.82, hitchY 0.34)
+    boxAt(root, M, 0.4, 0.05, 0.07, iron, 0.66, 0.34, 0, metal);
+    addMesh(root, new THREE.TorusGeometry(0.065, 0.02, 8, 14), stdMat(M, gold, { metalness: 0.4, roughness: 0.4 }), 0.83, 0.34, 0);
+
+    // the rod, with gold bands, and a cradle for the bowl
+    const mast = pivot(root, -0.1, MAST_Y, 0);
+    cart.mast = mast;
+    addMesh(mast, new THREE.CylinderGeometry(0.13, 0.18, 0.1, 14), stdMat(M, iron, metal), 0, 0.05, 0);
+    addMesh(mast, new THREE.CylinderGeometry(0.035, 0.045, ROD_LEN, 10), stdMat(M, 0xaab3c2, { metalness: 0.55, roughness: 0.35 }), 0, ROD_LEN / 2, 0);
+    for (const y of [0.45, 0.95, 1.45]) addMesh(mast, new THREE.CylinderGeometry(0.055, 0.055, 0.04, 10), stdMat(M, gold, { metalness: 0.4, roughness: 0.45 }), 0, y, 0);
+    addMesh(mast, new THREE.CylinderGeometry(0.3, 0.1, 0.14, 18), stdMat(M, iron, metal), 0, ROD_LEN + 0.07, 0);
+    addMesh(mast, new THREE.TorusGeometry(0.3, 0.02, 8, 24), stdMat(M, gold, { metalness: 0.4, roughness: 0.45 }), 0, ROD_LEN + 0.14, 0).rotation.x = Math.PI / 2;
+
+    // the bowl: open-topped glass, water, gravel, a weed, and Sir Fish
+    const bowl = pivot(mast, 0, BOWL_Y, 0);
+    cart.bowl = bowl;
+    const wLip = Math.acos(WATER_Y / (BOWL_R - 0.025));
+    const glass = new THREE.Mesh(
+      new THREE.SphereGeometry(BOWL_R, 28, 18, 0, Math.PI * 2, BOWL_LIP, Math.PI - BOWL_LIP),
+      new THREE.MeshStandardMaterial({ color: 0xcfeeff, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false })
+    );
+    glass.renderOrder = 3;
+    const water = new THREE.Mesh(
+      new THREE.SphereGeometry(BOWL_R - 0.025, 24, 16, 0, Math.PI * 2, wLip, Math.PI - wLip),
+      new THREE.MeshStandardMaterial({ color: 0x4ab5ee, roughness: 0.2, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
+    );
+    water.renderOrder = 2;
+    const top = new THREE.Mesh(
+      new THREE.CircleGeometry((BOWL_R - 0.025) * Math.sin(wLip), 24),
+      new THREE.MeshStandardMaterial({ color: 0x9fe4ff, roughness: 0.1, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false })
+    );
+    top.rotation.x = -Math.PI / 2;
+    top.position.y = WATER_Y;
+    top.renderOrder = 2;
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(BOWL_R * Math.sin(BOWL_LIP), 0.016, 8, 28),
+      new THREE.MeshStandardMaterial({ color: 0xf2fbff, roughness: 0.2, transparent: true, opacity: 0.7 })
+    );
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = BOWL_R * Math.cos(BOWL_LIP);
+    bowl.add(glass, water, top, rim);
+    M.push(glass.material, water.material, top.material, rim.material);
+
+    const rnd = lcg(7);
+    const stones = [0xd9c9a3, 0x9aa7c2, 0xe8a7b8, 0x8fc9a0, 0xf0d98c];
+    for (let i = 0; i < 9; i++) {
+      const a = rnd() * Math.PI * 2;
+      const rr = Math.sqrt(rnd()) * 0.2;
+      const y = -Math.sqrt(Math.max(0.01, (BOWL_R - 0.03) * (BOWL_R - 0.03) - rr * rr)) + 0.03;
+      ballAt(bowl, M, 0.032 + rnd() * 0.012, stones[i % stones.length], Math.cos(a) * rr, y, Math.sin(a) * rr);
+    }
+    for (const [x, z, t] of [[-0.13, 0.07, 0.12], [-0.08, -0.1, -0.15]]) {
+      const weed = addMesh(bowl, new THREE.ConeGeometry(0.028, 0.3, 5), stdMat(M, 0x2fa84a), x, -0.2, z);
+      weed.rotation.z = t;
+    }
+
+    // Sir Fish. +x is the way he faces. Orange, a little plume for the knighthood.
+    const orange = { emissive: 0x4a1d00, roughness: 0.5 };
+    const fish = pivot(bowl, 0, 0, 0);
+    const body = ballAt(fish, M, 0.1, 0xff7a12, 0, 0, 0, orange);
+    body.scale.set(1.55, 1, 0.62);
+    const tailP = pivot(fish, -0.13, 0, 0);
+    const tail = addMesh(tailP, new THREE.ConeGeometry(0.1, 0.17, 4), stdMat(M, 0xff9a2e, orange), -0.08, 0, 0);
+    tail.rotation.z = -Math.PI / 2; // apex on the body, fan at the back
+    tail.scale.set(1, 1, 0.22);
+    const fin = addMesh(fish, new THREE.ConeGeometry(0.05, 0.1, 4), stdMat(M, 0xff9a2e, orange), -0.01, 0.1, 0);
+    fin.scale.set(1.4, 1, 0.2);
+    for (const z of [-0.058, 0.058]) {
+      ballAt(fish, M, 0.03, 0xffffff, 0.11, 0.035, z, { roughness: 0.3 });
+      ballAt(fish, M, 0.016, 0x101018, 0.133, 0.037, z * 1.05);
+    }
+    const plume = addMesh(fish, new THREE.ConeGeometry(0.025, 0.12, 5), stdMat(M, 0xc0392b), 0.08, 0.115, 0);
+    plume.rotation.z = 0.5;
+    cart.fish = fish;
+    cart.tail = tailP;
+    return cart;
+  }
+
   // The animation contract: only these pivots are touched, so a Kenney
   // character with the same handful of pivots drops straight in.
   function pose(r, s, dt, time) {
@@ -685,9 +825,13 @@
       this.world = new Sim.World({ seed: (Math.random() * 1e9) | 0, config: cfg });
       this.rd = new Ragdoll.Ragdoll({ rng: Math.random, config: { xMax: 6.6 } });
 
+      this.hookOff = { x: 0, y: 0.78, z: -0.43 }; // the belt hook, relative to the knight's feet
+      this.hookWorld = { x: 0, y: 0, z: 0 };
+
       this.setupRenderer();
       this.buildHall();
       this.buildFighters();
+      this.buildTow();
       this.buildBars();
 
       this.el.best.textContent = this.best;
@@ -758,17 +902,21 @@
       const tanV = Math.tan((this.camera.fov * Math.PI) / 360);
       const portrait = this.camera.aspect < 1;
       const az = (CAM_AZIMUTH_DEG * Math.PI) / 180;
-      const halfW = (portrait ? 4.5 : 5.8) * Math.cos(az) + 1.3;
+      // (portrait also slides the view left a little so Sir Fish's cart, which
+      // trails the knight, stays on screen beside him)
+      const halfW = (portrait ? 4.9 : 5.8) * Math.cos(az) + 1.3;
       const halfH = 4.0;
       const dist = Math.max(halfW / (tanV * this.camera.aspect), halfH / tanV);
       // a portrait phone has height to spare, so look down on the diorama more
       const pitch = ((portrait ? 26 : 17) * Math.PI) / 180;
+      const tgt = this.camTarget.clone();
+      if (portrait) tgt.x -= 0.8;
       this.camera.position.set(
-        this.camTarget.x - Math.sin(az) * Math.cos(pitch) * dist,
-        this.camTarget.y + Math.sin(pitch) * dist,
-        this.camTarget.z + Math.cos(az) * Math.cos(pitch) * dist
+        tgt.x - Math.sin(az) * Math.cos(pitch) * dist,
+        tgt.y + Math.sin(pitch) * dist,
+        tgt.z + Math.cos(az) * Math.cos(pitch) * dist
       );
-      this.camera.lookAt(this.camTarget);
+      this.camera.lookAt(tgt);
       this.camera.updateProjectionMatrix();
       this.camera.updateMatrix();
       this.camBase = this.camera.position.clone();
@@ -1014,6 +1162,125 @@
       this.AX = new THREE.Vector3(1, 0, 0);
       this.AY = new THREE.Vector3(0, 1, 0);
       this.AZ = new THREE.Vector3(0, 0, 1);
+    }
+
+    /* ----- Sir Fish: cart, chain, nameplate ----- */
+
+    buildTow() {
+      const S = this.scene;
+      const kr = this.knightRig;
+      const k = this.world.knight;
+
+      this.tow = new Tow.Tow();
+      this.cart = buildCart();
+      const blob = this.mkBlob(1);
+      S.remove(blob);
+      blob.scale.set(0.98, 0.72, 1);
+      blob.position.set(0, 0.012, 0);
+      this.cart.root.add(blob);
+      S.add(this.cart.root);
+
+      // chain: one instanced oval link per segment, alternate links turned a
+      // quarter so they interlock
+      const linkGeo = new THREE.TorusGeometry(0.05, 0.014, 6, 14);
+      const linkMat = new THREE.MeshStandardMaterial({ color: 0xb4bccb, metalness: 0.5, roughness: 0.38 });
+      this.chain = new THREE.InstancedMesh(linkGeo, linkMat, this.tow.n);
+      this.chain.frustumCulled = false;
+      S.add(this.chain);
+      this.linkQ = new THREE.Quaternion();
+      this.linkTurn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+      this.linkDir = new THREE.Vector3();
+      this.linkScale = new THREE.Vector3(LINK_STRETCH, 1, 1);
+      this.linkPos = new THREE.Vector3();
+
+      // lay the tow out behind the knight, where the hook is right now
+      kr.root.position.set(k.x, 0, FIGHT_Z);
+      kr.root.updateMatrixWorld(true);
+      this.measureHook();
+      this.tow.reset({ x: this.hookWorld.x + this.world.scroll, y: this.hookWorld.y, z: this.hookWorld.z });
+
+      const plate = document.createElement("div");
+      plate.className = "hc-plate";
+      plate.textContent = "Sir Fish";
+      this.el.overlay.appendChild(plate);
+      this.plate = plate;
+      this.v = new THREE.Vector3(); // toScreen scratch (buildBars is after us)
+      this.syncTow(0);
+    }
+
+    // The belt hook in world space (and relative to the knight, for the sim).
+    measureHook() {
+      const k = this.world.knight;
+      this.knightRig.hook.getWorldPosition(this.vtmp);
+      this.hookWorld.x = this.vtmp.x;
+      this.hookWorld.y = this.vtmp.y;
+      this.hookWorld.z = this.vtmp.z;
+      this.hookOff.x = this.vtmp.x - k.x;
+      this.hookOff.y = this.vtmp.y;
+      this.hookOff.z = this.vtmp.z - FIGHT_Z;
+    }
+
+    // One fixed step of chain and cart, in the floor frame (see tow.js).
+    stepTow() {
+      const w = this.world;
+      const o = this.hookOff;
+      this.tow.step(STEP, { x: w.knight.x + w.scroll + o.x, y: o.y, z: FIGHT_Z + o.z });
+    }
+
+    syncTow(dt) {
+      const t = this.tow;
+      const sc = this.world.scroll;
+      const c = t.cart;
+      const cr = this.cart;
+
+      cr.root.position.set(c.x - sc, 0, c.z);
+      cr.root.rotation.y = -c.heading;
+      for (const wp of cr.wheels) wp.rotation.z = -c.wheel / WHEEL_R;
+      // the rod leans a few degrees with the cart's lurches (capped in the sim)
+      cr.mast.rotation.z = -t.sway.f;
+      cr.mast.rotation.x = t.sway.s;
+      // Sir Fish: lazy circles, sloshing a little the other way when the cart lurches
+      const ph = this.time * 1.5;
+      const rr = 0.17;
+      const sx = Math.max(-0.1, Math.min(0.1, t.sway.f * 1.3));
+      const sz = Math.max(-0.1, Math.min(0.1, t.sway.s * 1.3));
+      cr.fish.position.set(Math.cos(ph) * rr + sx, -0.06 + Math.sin(this.time * 1.9) * 0.035, Math.sin(ph) * rr + sz);
+      cr.fish.rotation.y = -(ph + Math.PI / 2);
+      cr.fish.rotation.z = Math.cos(this.time * 1.9) * 0.08;
+      cr.tail.rotation.y = Math.sin(this.time * 9) * 0.5;
+
+      // chain: link i spans point i -> i+1; the first point is the hook as drawn right now
+      const P = t.p;
+      const n = t.n;
+      const D = this.dummy;
+      const h = this.hookWorld;
+      for (let i = 0; i < n; i++) {
+        const ax = i === 0 ? h.x : P[i].x - sc;
+        const ay = i === 0 ? h.y : P[i].y;
+        const az = i === 0 ? h.z : P[i].z;
+        const bx = P[i + 1].x - sc;
+        const dx = bx - ax;
+        const dy = P[i + 1].y - ay;
+        const dz = P[i + 1].z - az;
+        this.linkDir.set(dx, dy, dz);
+        if (this.linkDir.lengthSq() < 1e-10) this.linkDir.set(1, 0, 0);
+        this.linkDir.normalize();
+        this.linkQ.setFromUnitVectors(this.AX, this.linkDir);
+        if (i % 2) this.linkQ.multiply(this.linkTurn);
+        D.position.set(ax + dx / 2, ay + dy / 2, az + dz / 2);
+        D.quaternion.copy(this.linkQ);
+        D.scale.copy(this.linkScale);
+        D.updateMatrix();
+        this.chain.setMatrixAt(i, D.matrix);
+      }
+      this.chain.instanceMatrix.needsUpdate = true;
+      D.scale.set(1, 1, 1);
+
+      // nameplate over the bowl
+      const pp = this.toScreen(c.x - sc - 0.1, PLATE_Y, c.z);
+      const half = this.plate.offsetWidth / 2;
+      const px = Math.max(half + 6, Math.min(this.w - half - 6, pp.x)); // never clipped by the screen edge
+      this.plate.style.transform = "translate(" + px.toFixed(1) + "px," + pp.y.toFixed(1) + "px) translate(-50%,-100%)";
     }
 
     /* ----- HUD bits ----- */
@@ -1436,6 +1703,8 @@
         this.time
       );
       kr.blob.position.set(k.x, 0.012, FIGHT_Z);
+      kr.root.updateMatrixWorld(true);
+      this.measureHook(); // the chain hangs from wherever the belt is this frame
 
       const o = w.orc;
       const or = this.orcRig;
@@ -1509,11 +1778,13 @@
         this.world.step(STEP);
         // the hallway scrolls under a standing fighter; loose debris rides along
         this.rd.step(STEP, this.world.scroll - sc);
+        this.stepTow();
         this.acc -= STEP;
       }
       this.handleEvents();
       this.syncScenery(sdt);
       this.syncFighters(sdt);
+      this.syncTow(sdt);
       this.syncGibs();
       this.stepSparks(sdt);
       this.stepFx(sdt);
