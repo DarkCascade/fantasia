@@ -1236,7 +1236,7 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     for the view; `death` carries `{x, dir, dmg}` so the view knows where and how hard to throw the pieces, and a
     killed orc has `alpha = 0` at once (the old topple/fade is gone; the sim only holds `dyingTime` 1.3s while
     the pieces fly, then `walk` resumes). **`CONFIG` is the one place to tune** (knight 100 hp, 14-22 dmg, 0.8s swings; orc 80 hp, 5-11
-    dmg, 1.5s swings; the knight heals 40% per kill). The test asserts the knight's hp stays > 40, so if you
+    dmg, 1.5s swings; no heal on kills: Sir Fish's rescue, below, is the knight's only healing). The test asserts the knight's hp stays > 40, so if you
     toughen the orc, rerun it. The knight never moves in x: the sim scrolls the hallway (`scroll`) and walks the
     standing orc toward him.
   - **View** (three.js, imported on demand like Slopeman; DOM HUD: orc count + best in `localStorage`
@@ -1331,7 +1331,12 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     teleport and NaN/Infinity at it and asserts the hitch height, finiteness and the lean cap. Keep it that way: any
     new force goes in as horizontal-only or as sway, never as a cart rotation. The fish orbits and sloshes against the
     cart's lurches; the plaque ("SIR FISH", `.hc-plate`, projected over the bowl and clamped to the screen edge) is
-    its own nameplate with no health bar (he is never a target). On a portrait phone the camera slides 0.8 units left
+    its own nameplate with no health bar (he is never a target). **The rescue** (`stepRescue` in sim.js, `rescueAt` / `rescueHeal` /
+    `rescueCast` / `rescueCooldown` in `CONFIG`) is the knight's only healing: when a blow leaves Sir Cleave at or below
+    40% of his max life, Sir Fish casts for 0.5 s (`rescueCast` event: the bowl glows green, a "Sir Fish!" callout) and
+    then restores 60% of max (`rescue` event: a flash, a stream of green motes bowl -> knight, "+N"), at most once per 8 s.
+    It replaced the old heal-on-kill, so the knight now genuinely bleeds between rescues: over 180 two-minute sim runs
+    his lowest hp was 30 (the tests assert > 20, not the old > 40, because he can dip below 40 for the half-second cast). On a portrait phone the camera slides 0.8 units left
     and frames a bit wider (`resize()`) so the trailing cart stays on screen. Soak: 20+ kills leave scene children
     flat; the lean cap held.
   - **The town level** (`src/hallway-combat/town.js` + the "town" half of `hallway-combat.js`). A second

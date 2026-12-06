@@ -36,7 +36,7 @@ test("the loop repeats: walk -> fight -> dying -> walk, many orcs", () => {
 test("the knight is overpowered: he never comes close to dying", () => {
   for (let seed = 1; seed <= 20; seed++) {
     const { log } = run(seed, 90);
-    assert.ok(log.minKnightHp > 40, "seed " + seed + " dropped the knight to " + log.minKnightHp);
+    assert.ok(log.minKnightHp > 20, "seed " + seed + " dropped the knight to " + log.minKnightHp);
   }
 });
 
@@ -141,7 +141,7 @@ test("enemyMix is respected: a skeleton-only mix never spawns an orc, and the kn
     }
     assert.deepStrictEqual([...kinds], ["skeleton"]);
     assert.ok(w.kills >= 8, "seed " + seed + " only killed " + w.kills);
-    assert.ok(minHp > 40, "seed " + seed + " dropped the knight to " + minHp);
+    assert.ok(minHp > 20, "seed " + seed + " dropped the knight to " + minHp);
   }
 });
 
@@ -151,4 +151,68 @@ test("the skeleton is frailer and quicker than the orc, but about as dangerous p
   assert.ok(sk.maxHp < orc.maxHp && sk.interval < orc.interval);
   const dps = (s) => ((s.dmg[0] + s.dmg[1]) / 2 / s.interval);
   assert.ok(Math.abs(dps(sk) - dps(orc)) / dps(orc) < 0.15);
+});
+
+test("killing an enemy no longer heals the knight", () => {
+  const cfg = Object.assign({}, CONFIG, { rescueAt: -1 }); // Sir Fish never steps in
+  const w = new World({ seed: 3, config: cfg });
+  let hp = w.knight.hp;
+  let healsOnKill = 0;
+  for (let i = 0; i < 60 / DT; i++) {
+    w.step(DT);
+    for (const e of w.drainEvents()) {
+      if (e.type === "heal" || e.type === "rescue") healsOnKill++;
+      if (e.type === "death") assert.ok(w.knight.hp <= hp, "a kill must not raise hp");
+    }
+    hp = w.knight.hp;
+  }
+  assert.strictEqual(healsOnKill, 0);
+  assert.ok(w.kills >= 3);
+});
+
+test("Sir Fish's rescue fires once the knight is at or below 40%, casts first, then heals", () => {
+  const w = new World({ seed: 5 });
+  const k = w.knight;
+  k.hp = Math.floor(k.maxHp * CONFIG.rescueAt); // exactly at the threshold
+  const evs = [];
+  let castAt = null;
+  let rescueAt = null;
+  for (let i = 0; i < 3 / DT; i++) {
+    w.step(DT);
+    for (const e of w.drainEvents()) {
+      evs.push(e.type);
+      if (e.type === "rescueCast") castAt = w.time;
+      if (e.type === "rescue") {
+        rescueAt = w.time;
+        assert.ok(e.amount > 0 && e.hp === k.hp);
+      }
+    }
+    if (rescueAt !== null) break;
+  }
+  assert.ok(castAt !== null && rescueAt !== null, "cast and rescue both happened: " + evs);
+  assert.ok(Math.abs(rescueAt - castAt - CONFIG.rescueCast) < 0.05, "heal lands after the cast time");
+  assert.ok(k.hp >= k.maxHp * 0.95, "heals most of the bar, got " + k.hp);
+});
+
+test("the rescue does not fire above the threshold, and respects its cooldown", () => {
+  const w = new World({ seed: 5 });
+  const k = w.knight;
+  k.hp = Math.ceil(k.maxHp * CONFIG.rescueAt) + 1; // just above 40%
+  for (let i = 0; i < 1 / DT; i++) {
+    w.step(DT);
+    assert.ok(!w.drainEvents().some((e) => e.type === "rescueCast"), "no cast above the threshold");
+  }
+  // drop below, let it land, drop again straight away: the second needs the cooldown
+  k.hp = 10;
+  let rescues = [];
+  for (let i = 0; i < (CONFIG.rescueCooldown + 2) / DT; i++) {
+    w.step(DT);
+    for (const e of w.drainEvents()) if (e.type === "rescue") rescues.push(w.time);
+    if (rescues.length === 1 && k.hp > 50 && !w.__dropped) {
+      k.hp = 10;
+      w.__dropped = true;
+    }
+  }
+  assert.strictEqual(rescues.length, 2);
+  assert.ok(rescues[1] - rescues[0] >= CONFIG.rescueCooldown - 0.05, "second rescue waits out the cooldown");
 });
