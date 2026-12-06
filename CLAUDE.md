@@ -1334,6 +1334,45 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     its own nameplate with no health bar (he is never a target). On a portrait phone the camera slides 0.8 units left
     and frames a bit wider (`resize()`) so the trailing cart stays on screen. Soak: 20+ kills leave scene children
     flat; the lean cap held.
+  - **The town level** (`src/hallway-combat/town.js` + the "town" half of `hallway-combat.js`). A second
+    environment, picked with the **chip at the top-left** (`Hallway ⇄` / `Town ⇄`, or the **L** key,
+    or `?level=town|hall`; the last choice persists in `localStorage` `riffle-raid-level`, default hallway). It
+    swaps only the *scenery, lighting and camera*: the hallway slab lives in `hallGroup`, the town in
+    its own group, and the fighters, tow, ragdoll, sim and every effect are shared and untouched (the fight
+    plane is still `z = FIGHT_Z`, +x is still the way the knight faces). Camera: dead **side-on** (`az` 0,
+    pitch 5 deg / 11 on a portrait phone), framed ~9.6 units wide so the street, the shopfronts and a
+    sliver of sky all fit; `camera.far` is 2600 in town (the sky is 900 away).
+    - **Parallax is real perspective, not faked offsets.** Layers are groups at `z = -k * dist` scaled by
+      `1 + k` (`TOWN_LAYERS`: far k 7.2, mid 2.4, near 0.55; `CURB_LAYER` 0.28 = lamps/trees/benches
+      on the pavement; `FORE_LAYER` -0.27 = barrels/crates *in front of* the lane). The scale keeps a design-size
+      building design-size on screen, and all layers scroll by the same `world.scroll`, so each moves at
+      `1/(1+k)` of the street (measured: near 0.65, mid 0.29, far 0.12, fore 1.37). Because depth is a multiple of
+      the camera distance, parallax and fog are the same in portrait (dist ~34) as landscape (~15.6); `layoutTown()`
+      re-places everything on `resize()`. Each layer is **one seamless period** cloned `-J..J` times
+      (`fillLayer`) and scrolled by `-(scroll mod (s*P))`, so the wrap is exactly one period: the periods
+      are 36 / 53 / 71 / 30 / 29 (different primes-ish so layers never repeat in step).
+    - **Procedural generator** (`town.js`, pure, UMD `HallwayCombatTown`, `test/hallway-combat-town.test.js`,
+      7 tests): `generateLayer(seed, PRESETS.near|mid|far)` lays out buildings (style shop/house/tavern/tower,
+      roof flat/gable/hip/spire/shed, storeys, window grid with a per-window `lit` flag, door column, awning,
+      shutters, brick, clock, chimneys, shop name) so widths + gaps add up to `period` *exactly* (a slender tower
+      returns its spare width as gap); `generateProps` spaces street furniture on a jittered grid. The test
+      asserts determinism, the exact tiling, spec consistency, sign/awning rules and the lit fraction.
+    - **View** (`drawFacade`, `buildBuilding`, `buildProp`): every facade is a canvas texture painted from its spec
+      (plaster or brick, string courses, quoins, windows with lit/dark gradient glass, shutters, a head-and-shoulders
+      silhouette in ~20% of lit windows, shop fronts with signboard text + goods on the shelf, doors with steps, a
+      clock face). The near row also gets an **emissive map** (lit glass only, half res) so windows glow under the
+      dusk light; mid/far use `MeshBasicMaterial` with the walls pre-dimmed toward `TOWN_DIM` and let **fog**
+      (`TOWN_FOG`, scaled to the camera distance) do the haze. Roofs are boxes, `ExtrudeGeometry` gables/sheds and 4-sided
+      cones. Lamps flicker via two shared glow/pool materials in antiphase. Street = cobble + paving-slab canvases
+      scrolled by `offset.x = scroll / ROAD_TILE_X`, the ground group's z is scaled by `dist / REF_DIST`.
+    - **Sky** rides the camera: an 8x512 canvas gradient painted per resize *by world elevation* (`skyColor`), so the
+      horizon glow sits on the real horizon whatever the pitch; a low sun (two additive sprites) and 8 drifting cloud
+      sprites; `depthTest false` for the gradient so it is always behind, sprites depth-test so rooftops cover the sun.
+    - **Cost** (1280x720): ~345 draw calls, 68k triangles, 35 textures; near facades are 76 px/unit (56 on touch).
+      Everything is built lazily on first entry, and a build failure falls back to the hallway.
+    - Tuning notes: near row is 2-3 storeys so the mid and far skylines show above it; a building taller than ~6 puts the
+      whole frame in facade. Headless: `?level=town`, `g.tick(1/30)` then `g.render()`, `g.world.scroll = N` to scrub
+      parallax, `g.townLayers` to inspect layers.
   - **Next steps the user has in mind:** swap in Kenney models (the ragdoll needs nothing from the model except
     the same limb pivots and `mats[]`), then grow the game one step at a time.
     `window.hallwayCombatGame` is a handle whose `destroy()` takes no arguments; `.game` is the live `Hall`
@@ -1661,6 +1700,7 @@ src/hallway-combat.js   Riffle & Raid (was Hall of Blows) diorama hallway combat
 src/hallway-combat/sim.js  Riffle & Raid combat simulation (pure, also require()-able from Node)
 src/hallway-combat/ragdoll.js  Riffle & Raid explosive-ragdoll integrator: launch, pin joints, burst, poof (pure, also require()-able from Node)
 src/hallway-combat/tow.js  Riffle & Raid: Sir Fish's chain + cart physics, tip-proof by construction (pure, also require()-able from Node)
+src/hallway-combat/town.js  Riffle & Raid: procedural town generator (building specs per parallax layer, street props; pure, also require()-able from Node)
 src/hallway-combat/skeleton/  bones.glb: the Ghost Skeleton's Meshy bones, baked into chunks (art not drawn at runtime)
 src/night-shift-courier.js  Night Shift Courier action platformer view/HUD/screens (canvas); window.launchNightShiftCourier({leg?})
 src/night-shift-courier/  levels.js (leg builder + the five legs, UMD) and sim.js (pure rules, UMD, unit-tested)
@@ -1891,7 +1931,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
 
 - `node --check src/game.js` (syntax) and, for workflow edits,
   validate the YAML.
-- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Riffle & Raid's combat sim, ragdoll and tow, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
+- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Riffle & Raid's combat sim, ragdoll, tow and town generator, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
 - If you touched `games/hourglass-smash/`: `cd games/hourglass-smash && go vet ./sim && go test ./sim` (and rebuild the wasm per its entry to check it still compiles for `js/wasm`).
 - Prefer a quick headless render to confirm no runtime errors when you touch
   `src/game.js`.
