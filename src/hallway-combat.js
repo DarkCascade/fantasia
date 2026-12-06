@@ -1573,13 +1573,13 @@
       const az = town ? 0 : (CAM_AZIMUTH_DEG * Math.PI) / 180;
       // (portrait also slides the view left a little so Sir Fish's cart, which
       // trails the knight, stays on screen beside him)
-      const halfW = town ? (portrait ? 6.4 : 9.6) : (portrait ? 4.9 : 5.8) * Math.cos(az) + 1.3;
-      const halfH = 4.0;
+      const halfW = town ? (portrait ? 4.6 : 6.8) : (portrait ? 4.9 : 5.8) * Math.cos(az) + 1.3;
+      const halfH = town ? 3.0 : 4.0;
       const dist = Math.max(halfW / (tanV * this.camera.aspect), halfH / tanV);
       // a portrait phone has height to spare, so look down on the diorama more
       const pitch = (town ? (portrait ? 11 : 5) : portrait ? 26 : 17) * Math.PI / 180;
       const tgt = this.camTarget.clone();
-      if (town) tgt.y = portrait ? 5.6 : 3.1; // the street sits low in the frame, the skyline above it
+      if (town) tgt.y = portrait ? 4.2 : 2.3; // the street sits low in the frame, the skyline above it
       if (portrait) tgt.x -= 0.8;
       this.dist = dist;
       this.pitch = pitch;
