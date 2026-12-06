@@ -1340,7 +1340,7 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     swaps only the *scenery, lighting and camera*: the hallway slab lives in `hallGroup`, the town in
     its own group, and the fighters, tow, ragdoll, sim and every effect are shared and untouched (the fight
     plane is still `z = FIGHT_Z`, +x is still the way the knight faces). Camera: dead **side-on** (`az` 0,
-    pitch 5 deg / 11 on a portrait phone), framed ~9.6 units wide so the street, the shopfronts and a
+    pitch 5 deg / 11 on a portrait phone), framed ~6.8 units half-width (3.0 half-height, so the fighters fill the frame; portrait 4.6) so the street, the shopfronts and a
     sliver of sky all fit; `camera.far` is 2600 in town (the sky is 900 away).
     - **Parallax is real perspective, not faked offsets.** Layers are groups at `z = -k * dist` scaled by
       `1 + k` (`TOWN_LAYERS`: far k 7.2, mid 2.4, near 0.55; `CURB_LAYER` 0.28 = lamps/trees/benches
