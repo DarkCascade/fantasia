@@ -57,6 +57,7 @@
   const Tow = window.HallwayCombatTow;
   const BEST_KEY = "hall-of-blows-best"; // pre-rename key, kept so existing bests survive
   const STEP = 1 / 60;
+  const GAME_SPEED = 1.5; // the whole world (sim, ragdoll, tow, fx) runs this much faster than real time
 
   /* ---------- layout / look ---------- */
 
@@ -73,8 +74,10 @@
 
   /* ---------- death: launch / burst / loot ---------- */
 
-  const LAUNCH_SPEED = 3.4; // backward speed of a lethal blow (scaled by its damage)
-  const LAUNCH_UP = 8.0;
+  const LAUNCH_ANGLE_DEG = 20; // how far above the floor a killing blow throws the body (flat and far, not a lob)
+  const LAUNCH_TOTAL = 8.7; // launch speed along that angle (scaled by the blow's damage)
+  const LAUNCH_SPEED = LAUNCH_TOTAL * Math.cos((LAUNCH_ANGLE_DEG * Math.PI) / 180); // backward component
+  const LAUNCH_UP = LAUNCH_TOTAL * Math.sin((LAUNCH_ANGLE_DEG * Math.PI) / 180); // upward component
   const LAUNCH_SPIN = 4.5; // rad/s of backflip
   const HITSTOP = 0.085; // real seconds the world freezes on the killing blow
   const BURST_HITSTOP = 0.05;
@@ -1769,7 +1772,7 @@
         this.slowT -= dt;
         k = lerp(SLOWMO, 1, easeIn(clamp01(1 - this.slowT / SLOWMO_TIME)));
       }
-      const sdt = dt * k;
+      const sdt = dt * k * GAME_SPEED;
       this.dtScaled = sdt;
 
       this.acc += sdt;

@@ -1271,7 +1271,7 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     `land`, `poof`, `done` (with the group's gold). `step(dt, shiftX)` takes the hallway scroll so debris rides
     the floor when the knight walks on. Gold per chunk = `ceil(size * goldPerSize)` (none under `goldMinSize`),
     ~100 per orc. Tuned with a throwaway sweep (burst x, landing-x percentiles over 40 seeds): launch speed
-    `LAUNCH_SPEED` 3.4 + `burstPower` 2-5 puts the burst at x~3.6 and most pieces between 2 and `xMax` 6.6;
+    the throw is `LAUNCH_TOTAL` 8.7 at `LAUNCH_ANGLE_DEG` 20 (flat and far; it used to be a ~70 degree lob, vx 3.4 / vy 8) + `burstPower` 2-5, which puts the burst low (y~0.3-0.7, usually on the core's first landing) at x~3.5-4.7 and pieces between ~2.3 and `xMax` 6.6; the whole world runs at `GAME_SPEED` 1.5 (one multiplier on the scaled dt in `tick`, so sim, ragdoll, tow and fx all speed up together while hit-stop/shake stay real time);
     the visible hallway is about x -7.4..7.6 (the 42-degree yaw foreshortens x by cos 42).
   - **How the view wires it** (`blowUpOrc`, `handleRagdollEvents`, `syncGibs` in `hallway-combat.js`). On the
     `death` event `rigParts()` gathers everything under `body` that isn't a limb into one `core` group, every
