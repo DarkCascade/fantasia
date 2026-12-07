@@ -76,7 +76,14 @@
     fadeIn: 1.2,
     orcOpenDelay: 0.6, // the orc's first swing is this far into the fight
     dyingTime: 1.3, // the knight holds still while the orc's pieces fly
-    healOnKill: 0.4, // fraction of the knight's max life restored per orc
+    // Sir Fish's rescue replaces the old heal-on-kill: when a blow leaves the
+    // knight at or below `rescueAt` of his max life, Sir Fish starts a cast
+    // (`rescueCast` s, the view shows it) and then restores `rescueHeal` of the
+    // knight's max life. It can't fire again for `rescueCooldown` s.
+    rescueAt: 0.4,
+    rescueHeal: 0.6,
+    rescueCast: 0.5,
+    rescueCooldown: 8,
   };
 
   function mulberry32(a) {
@@ -123,6 +130,8 @@
       this.knight = makeFighter("knight", this.cfg.knight, this.cfg.knightX);
       this.orc = null;
       this.dyingT = 0;
+      this.rescueT = null; // seconds left in Sir Fish's cast, or null
+      this.rescueCd = 0; // seconds until he can cast again
       this.sinceKill = 0;
       this.spawnAfter = this.rollSpawnAfter();
     }
@@ -193,6 +202,7 @@
 
       this.tickFighter(k, this.orc, dt);
       if (this.orc) this.tickFighter(this.orc, k, dt);
+      this.stepRescue(dt);
 
       if (this.phase === "dying") this.stepDying(dt);
     }
@@ -244,11 +254,28 @@
       this.dyingT = 0;
       this.kills++;
       const k = this.knight;
-      const healed = Math.min(k.maxHp - k.hp, Math.round(k.maxHp * this.cfg.healOnKill));
-      k.hp += healed;
       // x / dir / dmg tell the view where and how hard to throw the pieces
       this.emit({ type: "death", kills: this.kills, kind: o.kind, x: o.x, dir: Math.sign(o.x - k.x) || 1, dmg: dmg });
-      if (healed > 0) this.emit({ type: "heal", amount: healed, hp: k.hp });
+    }
+
+    // Sir Fish's rescue: trigger below the threshold, wait out the cast, heal.
+    stepRescue(dt) {
+      const c = this.cfg;
+      const k = this.knight;
+      if (this.rescueCd > 0) this.rescueCd -= dt;
+      if (this.rescueT !== null) {
+        this.rescueT -= dt;
+        if (this.rescueT <= 0) {
+          this.rescueT = null;
+          const healed = Math.min(k.maxHp - k.hp, Math.round(k.maxHp * c.rescueHeal));
+          k.hp += healed;
+          this.emit({ type: "rescue", amount: healed, hp: k.hp });
+        }
+      } else if (this.rescueCd <= 0 && k.hp <= k.maxHp * c.rescueAt) {
+        this.rescueT = c.rescueCast;
+        this.rescueCd = c.rescueCooldown;
+        this.emit({ type: "rescueCast", hp: k.hp });
+      }
     }
 
     stepDying(dt) {

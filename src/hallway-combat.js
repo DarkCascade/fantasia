@@ -156,6 +156,7 @@
 .hc-dmg--ghost { color: #9ffff0; }
 .hc-dmg--knight { color: #ff5d5d; font-size: 26px; }
 .hc-dmg--heal { color: #6ff08b; font-size: 22px; }
+.hc-dmg--rescue { color: #ffd37a; font-size: 18px; letter-spacing: 0.04em; }
 .hc-dmg--gold { color: #ffd23f; font-size: 24px; }
 .hc-gold { margin-top: 2px; font-size: 14px; font-weight: 800; letter-spacing: 0.04em; color: #ffd23f; }
 .hc-gold b { display: inline-block; transform-origin: 50% 60%; }
@@ -1337,6 +1338,16 @@
     }
     const plume = addMesh(fish, new THREE.ConeGeometry(0.025, 0.12, 5), stdMat(M, 0xc0392b), 0.08, 0.115, 0);
     plume.rotation.z = 0.5;
+    // Sir Fish's rescue glow: an additive halo around the bowl, driven by syncTow
+    const glow = new THREE.Mesh(
+      new THREE.SphereGeometry(BOWL_R * 1.25, 20, 14),
+      new THREE.MeshBasicMaterial({ color: 0x7dff9a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    glow.renderOrder = 3;
+    glow.visible = false;
+    bowl.add(glow);
+    M.push(glow.material);
+    cart.glow = glow;
     cart.fish = fish;
     cart.tail = tailP;
     return cart;
@@ -2063,6 +2074,8 @@
       this.dustGeo = new THREE.OctahedronGeometry(0.07, 0);
       this.dustMats = DUST_COLORS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
       this.ghostDustMats = GHOST_DUST_COLORS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+      this.healSparkMats = [new THREE.MeshBasicMaterial({ color: 0xd8ffe0 }), new THREE.MeshBasicMaterial({ color: 0x4fe879 })];
+      this.rescue = { casting: false, t: 0, flash: 0 }; // Sir Fish's rescue, view side
       this.ghostSparkMats = [new THREE.MeshBasicMaterial({ color: 0xc8fff6 }), new THREE.MeshBasicMaterial({ color: 0x4fe8d2 })];
       this.coinGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.035, 14);
       this.coinMat = new THREE.MeshStandardMaterial({
@@ -2190,6 +2203,19 @@
       cr.fish.rotation.y = -(ph + Math.PI / 2);
       cr.fish.rotation.z = Math.cos(this.time * 1.9) * 0.08;
       cr.tail.rotation.y = Math.sin(this.time * 9) * 0.5;
+      // rescue glow: swells and pulses through the cast, then a bright flash that fades
+      const R = this.rescue;
+      let gl = 0;
+      if (R.casting) {
+        R.t += dt;
+        gl = Math.min(0.55, 0.15 + R.t * 0.8) * (0.85 + 0.15 * Math.sin(R.t * 28));
+      } else if (R.flash > 0) {
+        R.flash = Math.max(0, R.flash - dt * 1.6);
+        gl = R.flash * 0.8;
+      }
+      cr.glow.visible = gl > 0.01;
+      cr.glow.material.opacity = gl;
+      cr.glow.scale.setScalar(1 + (R.casting ? R.t * 0.3 : (1 - R.flash) * 0.5));
 
       // chain: link i spans point i -> i+1; the first point is the hook as drawn right now
       const P = t.p;
@@ -2264,6 +2290,44 @@
       this.el.overlay.appendChild(d);
     }
 
+    // a stream of green motes from the bowl to the knight, then a sparkle on him
+    rescueMotes() {
+      const c = this.tow.cart;
+      const sx = c.x - this.world.scroll;
+      const sy = BOWL_Y + 0.1;
+      const sz = c.z;
+      const kx = this.world.knight.x;
+      for (let i = 0; i < 16; i++) {
+        const m = new THREE.Mesh(this.sparkGeo, this.healSparkMats[i % 2]);
+        m.position.set(sx, sy, sz);
+        this.scene.add(m);
+        const life = 0.5 + Math.random() * 0.25;
+        const jy = (Math.random() - 0.5) * 1.2;
+        this.sparks.push({
+          mesh: m,
+          vx: (kx - sx) / life,
+          vy: (1.2 + jy - sy) / life,
+          vz: (FIGHT_Z - sz) / life + (Math.random() - 0.5) * 0.8,
+          life: life,
+          g: 0,
+        });
+      }
+      for (let i = 0; i < 14; i++) {
+        const m = new THREE.Mesh(this.sparkGeo, this.healSparkMats[i % 2]);
+        m.position.set(kx, 0.3, FIGHT_Z + 0.2);
+        this.scene.add(m);
+        const a = Math.random() * Math.PI * 2;
+        this.sparks.push({
+          mesh: m,
+          vx: Math.cos(a) * 0.5,
+          vy: 1.2 + Math.random() * 1.6,
+          vz: Math.sin(a) * 0.4,
+          life: 0.7 + Math.random() * 0.4,
+          g: -1.5, // rises
+        });
+      }
+    }
+
     burst(x, y, z) {
       for (let i = 0; i < 10; i++) {
         const m = new THREE.Mesh(this.sparkGeo, this.sparkMats[i % 2]);
@@ -2295,8 +2359,16 @@
           const hy = toOrc ? rig.hitY : 1.5;
           this.floatNumber(String(e.dmg), toOrc ? (rig.ghost ? "hc-dmg--ghost" : "hc-dmg--orc") : "hc-dmg--knight", f.x, hy + 0.9, FIGHT_Z);
           this.burst(f.x, hy, FIGHT_Z + 0.4);
-        } else if (e.type === "heal") {
+        } else if (e.type === "rescueCast") {
+          // Sir Fish starts glowing; the heal lands when the sim says so
+          this.rescue.casting = true;
+          this.rescue.t = 0;
+          this.floatNumber("Sir Fish!", "hc-dmg--rescue", this.tow.cart.x - w.scroll, PLATE_Y + 0.85, this.tow.cart.z);
+        } else if (e.type === "rescue") {
+          this.rescue.casting = false;
+          this.rescue.flash = 1;
           this.floatNumber("+" + e.amount, "hc-dmg--heal", w.knight.x, 2.6, FIGHT_Z);
+          this.rescueMotes();
         } else if (e.type === "death") {
           this.el.kills.textContent = e.kills;
           if (e.kills > this.best) {
@@ -2696,7 +2768,7 @@
           this.sparks.splice(i, 1);
           continue;
         }
-        s.vy -= 9 * dt;
+        s.vy -= (s.g === undefined ? 9 : s.g) * dt;
         s.mesh.position.x += s.vx * dt;
         s.mesh.position.y = Math.max(0.05, s.mesh.position.y + s.vy * dt);
         s.mesh.position.z += s.vz * dt;
