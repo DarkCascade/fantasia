@@ -649,6 +649,10 @@
               Cease &amp; Desist
               <small>Whack pirates, spare your studios</small>
             </button>
+            <button id="btn-eternalclash" class="tile tile--art" type="button" style="--img:url(src/menu-art/eternalclash.webp);--a:#ff8a2e;--b:#2a3fb8">
+              Eternal Clash
+              <small>Sever a beam, pick the winning god</small>
+            </button>
           </div>
         </section>
         <section class="shelf">
@@ -758,6 +762,12 @@
   <script src="src/hallway-combat/tow.js"></script>
   <script src="src/hallway-combat/town.js"></script>
   <script src="src/hallway-combat.js"></script>
+  <!-- Eternal Clash: the pure sim (unit-tested under Node), the one-pass WebGL2 battlefield
+       shader, the WebAudio synth, then the view/HUD. No external libraries. -->
+  <script src="src/eternal-clash/sim.js"></script>
+  <script src="src/eternal-clash/shader.js"></script>
+  <script src="src/eternal-clash/audio.js"></script>
+  <script src="src/eternal-clash.js"></script>
   <script src="src/planetary-tycoon.js"></script>
   <script src="src/greenlit.js"></script>
   <script src="src/cease-desist.js"></script>
@@ -902,6 +912,11 @@
         if (typeof window.launchNightShiftCourier === "function") window.launchNightShiftCourier();
       });
 
+      document.getElementById("btn-eternalclash").addEventListener("click", function () {
+        hideMenu();
+        if (typeof window.launchEternalClash === "function") window.launchEternalClash();
+      });
+
       document.getElementById("btn-hollowmoon").addEventListener("click", function () {
         hideMenu();
         if (typeof window.launchHollowMoon === "function") window.launchHollowMoon();
@@ -939,6 +954,7 @@
           if (window.hallwayCombatGame) { try { window.hallwayCombatGame.destroy(); } catch (e) {} window.hallwayCombatGame = null; }
           if (window.nightShiftCourierGame) { try { window.nightShiftCourierGame.destroy(); } catch (e) {} window.nightShiftCourierGame = null; }
           if (window.hollowMoonGame) { try { window.hollowMoonGame.destroy(); } catch (e) {} window.hollowMoonGame = null; }
+          if (window.eternalClashGame) { try { window.eternalClashGame.destroy(); } catch (e) {} window.eternalClashGame = null; }
           // Hourglass Smash is a Go/WebAssembly game in an iframe; destroy() removes it.
           if (window.hourglassSmashGame) { try { window.hourglassSmashGame.destroy(); } catch (e) {} window.hourglassSmashGame = null; }
           if (window.paperAirplaneGame) { try { window.paperAirplaneGame.destroy(true); } catch (e) {} window.paperAirplaneGame = null; }

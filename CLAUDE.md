@@ -307,6 +307,54 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     `window.auroraBarrageGame` is a Phaser game (`destroy(true)`); headless handle:
     `game.scene.getScene("AuroraScene")` with `.world` (the sim) and `.startRun()`; step the world yourself
     in `page.evaluate` since SwiftShader renders at a few fps.
+- **Eternal Clash** (`src/eternal-clash.js` + `src/eternal-clash/{sim,shader,audio}.js`) — two cosmic gods
+  locked in a beam struggle and you are the only one who can tip it; Arcade shelf (art tile
+  `src/menu-art/eternalclash.webp`, a crop of real play). **Helion** (sun, the Sunborn, *Suncoin*, orange) fires
+  from the left (top on a portrait phone, where the whole field rotates), **Selune** (moon, the Moonkin, *Moonpearl*,
+  cyan) from the right. **Tap a beam to sever it**: a gap opens between the stub and the front, the cut remnant is
+  eaten at `packetSpeed`, and the beam re-ignites after `severTime` (0.55 s) while the other beam shoves the clash
+  point. Chained cuts on the same beam add shove (+30%/tap, cap 2.4x). The round is won at |x| >= `winX` 0.94; the
+  winning civilization pays its currency (swift-win bonus up to x1.5). **Pace is a requirement, not a taste**: ~5 taps
+  in ~2 s win, 3 do not, and an idle clash resolves in ~15 s (`test/eternal-clash.test.js` asserts all three, so
+  retune `vMax`/`pressureAfter` with it open). No external assets.
+  - **Split.** `sim.js` is pure and seeded (UMD `window.EternalClashSim` / `module.exports`): `World.step(dt)`
+    at a fixed 1/60, phases `charge -> fire -> clash -> result`, `sever(side, u)`, `skip()`, `buy(side, id)`,
+    `shop(side)`, `serialize/load`, `drainEvents()`, and a `demo` autoplayer for the title. **`CFG` is the one place to
+    tune.** Sim coordinates are normalized (muzzles at +-1); the view scales by the muzzle half-width `mz`.
+  - **Economy (both currencies, always).** Every upgrade costs its own civ's currency **plus the other civ's**
+    (34%), so neither side can be fed alone. Per civ: Advance age (Stone, Bronze, Iron, Classical, Medieval,
+    Gunpowder, Industrial, Atomic, Stellar; cost `30 * 3.0^age`), Harvest (tithes +25%/lvl, max 10) and Zeal
+    (+6% beam power/lvl, max 8); world-level Trade Routes (max 5, after contact). A civ's age and zeal drive its god's
+    beam power, so progress is a real edge.
+  - **Contact and war.** Both civs >= Iron = contact; `TENSION_ROUNDS` (10) later they go to war. The front moves by
+    military strength (age x favor x glory); each round the winner gains favor (+0.22, decaying) so the god who
+    keeps winning arms the army that is winning. The war "edge" feeds god power (+25%) and yield (+-35%). A conquest
+    drops the loser `CONQUEST_FALL` (2) ages, gives the winner glory (**capped at `MAX_GLORY` 10**; uncapped, a bot farmed
+    conquests forever) and a 45 s truce. A lopsided economy stalls the lagging side on purpose and is recoverable by
+    feeding it.
+  - **Rendering: one WebGL2 fragment shader for the whole battlefield** (`shader.js`), plus a 2D particle canvas
+    (sparks, rings, cut slash lines, embers) and a DOM HUD/shop/title. The shader draws the nebula, both gods (eyes,
+    orbit rings that multiply with age, sun rays / moon crescent, dissolve when losing), analytic anime beams (plasma
+    body, 1-3 helix strands by tier, crawling lightning, streamers, halo, cut seam flare, a comet at the severed
+    head), the split-color clash sphere, lens ripples, ACES tonemap, vignette and grain. Beam heavy work is early-outed
+    beyond `r > 2.4`, god far-glow past `4.6R` and the ball past `4.8`, which matters on phones. Tricks that cost
+    time to find: use **Gaussian** falloffs for slashes/streaks (Laplacian tails draw full-height lines), mask
+    the dissolve `burn` by the god's zone, and damp ball glow as it grows or the win frame floods white. Adaptive
+    internal resolution (`scale` 0.4-1.0); `?ecq=low|high` fixes a tier (coarse pointers default low), `?ecseed=N`
+    seeds the sim. No WebGL2 or a lost context shows a fatal panel.
+  - **Feel.** Trauma shake, hit-stop, slow-mo on wins, chromatic flash, WebAudio synth (`audio.js`: a voice per
+    beam, zap, boom, chime, coin, age fanfare; created on the first tap). **Calm mode** (default on under
+    `prefers-reduced-motion`) cuts flashes/shake. Keys: A/Left and D/Right cut a beam, Space cuts the winning beam or
+    skips the result, Esc opens the shop, M mutes. The sim pauses while the shop is open.
+  - **Balance.** `node experiments/eternal-clash-balance/bot.js [seeds] [minutes] [balanced|skewed|greedy|lazy]`
+    plays the real sim. Last run (balanced, 6 seeds): first age ~1 min, contact ~4 min, war ~5 min, both civs
+    Stellar ~25 min, ~4.8 s a round. Skewed play stalls (feed the other side), greedy play does not progress (both
+    currencies are needed by design). Bots are not humans, treat as relative.
+  - **Persistence / handle.** `localStorage`: `eternal-clash-save` (the whole world; Continue on the title),
+    `-mute`, `-calm`, `-tips`. `window.eternalClashGame = {root, game, destroy()}` with a **plain `destroy()`**;
+    `launchEternalClash({manual, seed, skipTitle, continueSave})`. Headless: `game.world` is the sim, so step it
+    yourself (`world.step(1/60)`) since SwiftShader renders at a few fps, run with `--use-gl=angle
+    --use-angle=swiftshader --enable-unsafe-swiftshader`.
 - **Cease & Desist** (`src/cease-desist.js`) — a game-jam build (theme: "whack-a-mole but
   you're a game publisher protecting your IP against copyright abuse and piracy"), tile in the
   Arcade shelf, now a **two-level campaign**. Each level has a **revenue goal** (`LEVELS[].target`)
@@ -1688,6 +1736,8 @@ src/nova-merge/nova-merge.js  Nova Merge physics merge game; window.launchNovaMe
 src/planetary-tycoon.js  Planetary Manufacturing Tycoon incremental factory game; window.launchPlanetaryTycoon()
 src/greenlit.js        Greenlit Reigns-style game-dev card game (DOM overlay); window.launchGreenlit()
 src/cease-desist.js    Cease & Desist two-level IP-defence game (DOM overlay, pure Shift/BarShift models); window.launchCeaseDesist({level?})
+src/eternal-clash.js   Eternal Clash two-god beam-struggle game (one WebGL2 shader + particle canvas + DOM HUD); window.launchEternalClash()
+src/eternal-clash/     sim.js (pure seeded rules, UMD, unit-tested), shader.js (the whole battlefield fragment shader), audio.js (WebAudio synth)
 src/the-button.js      The Button — all-juice button pusher (DOM + 2 canvases, WebAudio); window.launchTheButton()
 src/chibi-crawl.js     Chibi Crawl isometric chibi party auto-battler (three.js, DOM HUD); window.launchChibiCrawl()
 src/tiny-haulers.js    Tiny Haulers logistics sim view/HUD/title/saves (three.js); window.launchTinyHaulers()
@@ -1697,6 +1747,7 @@ src/hollow-moon.js      Hollow Moon one-fight artistic ARPG (three.js, DOM HUD);
 src/paper-airplane.js  Paper Airplane flick game (Phaser); window.launchPaperAirplane({level?})
 src/paper-airplane/    levels.js (10 levels' data, UMD), doodle.js (hand-drawn line/shape/paper helpers), marquee.svg (Featured card art), sfx/ (20 CC0 mp3s + CREDITS.md)
 experiments/aurora-barrage-art/  Meshy text-to-image gen.py + bake.py (trim/resize, seamless nebula loop), prompts and task ids
+experiments/eternal-clash-balance/  bot.js: plays the real Eternal Clash sim at several economy styles (age/contact/war timings, rounds, conquests)
 experiments/aurora-barrage-balance/  bot.js: danger-field bot that plays the real sim at several skill levels (survival, level by minute, boss times)
 experiments/night-shift-bot/  bot.js: random-shooting planner that plays the real sim (proves legs winnable, ablations, records test replays)
 experiments/paper-airplane/  check-levels.js / check-preview.js / explore-level.js / search-level.js: level lint, physics sweeps, preview exactness, design aids (see Paper Airplane entry)
@@ -1885,7 +1936,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
   `launchGloomHollow3D`, `launchAuroraBarrage`, `launchBarkQuest`, `launchSlopeman`, `launchNovaMerge`,
   `launchPlanetaryTycoon`, `launchGreenlit`, `launchTheButton`, `launchChibiCrawl`,
   `launchTinyHaulers`, `launchHollowMoon`, `launchHallwayCombat`, `launchCeaseDesist`,
-  `launchHourglassSmash`, `launchNightShiftCourier`);
+  `launchHourglassSmash`, `launchNightShiftCourier`, `launchEternalClash`);
   the menu buttons
   call these to
   create the chosen game (once) into `#game-container`, and
@@ -1893,12 +1944,12 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
   `aviansGame` / `starCatcherGame` / `arrowGame` / `cosmicDashGame` /
   `gloomGame` / `gloom3DGame` / `auroraBarrageGame` / `barkQuestGame` / `indieGrindGame` /
   `slopemanGame` / `novaMergeGame` / `tycoonGame` / `greenlitGame` / `theButtonGame` /
-  `chibiCrawlGame` / `tinyHaulersGame` / `hollowMoonGame` / `hallwayCombatGame` / `ceaseDesistGame` / `hourglassSmashGame` / `nightShiftCourierGame`) and
+  `chibiCrawlGame` / `tinyHaulersGame` / `hollowMoonGame` / `hallwayCombatGame` / `ceaseDesistGame` / `hourglassSmashGame` / `nightShiftCourierGame` / `eternalClashGame`) and
   re-shows the menu. (Gloom Hollow 3D opens on its own mode picker first;
   see its entry above.) All of those are Phaser
   instances torn down with `destroy(true)` except `gloom3DGame`,
   `indieGrindGame`, `slopemanGame`, `greenlitGame`, `theButtonGame`,
-  `chibiCrawlGame`, `tinyHaulersGame`, `hollowMoonGame`, `hallwayCombatGame`, `ceaseDesistGame`, `hourglassSmashGame` and `nightShiftCourierGame`, whose handles take a plain `destroy()`.
+  `chibiCrawlGame`, `tinyHaulersGame`, `hollowMoonGame`, `hallwayCombatGame`, `ceaseDesistGame`, `hourglassSmashGame`, `nightShiftCourierGame` and `eternalClashGame`, whose handles take a plain `destroy()`.
 - **Adding a game** = a new `src/<game>.js` that exposes `window.launch<Game>()`
   and stores its instance on a `window.*Game` global, a menu button + click
   handler in `index.html`, and a matching teardown line in `returnToMenu()`. The
@@ -1936,7 +1987,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
 
 - `node --check src/game.js` (syntax) and, for workflow edits,
   validate the YAML.
-- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Riffle & Raid's combat sim, ragdoll, tow and town generator, Cease & Desist's model and Night Shift Courier's sim + bot replays; the bare `node --test test/` form fails on Node 22).
+- `node --test test/*.test.js` (unit tests; currently Tiny Haulers' simulation, Daily Dungeon, Aurora Barrage's sim, Riffle & Raid's combat sim, ragdoll, tow and town generator, Cease & Desist's model, Night Shift Courier's sim + bot replays and Eternal Clash's sim; the bare `node --test test/` form fails on Node 22).
 - If you touched `games/hourglass-smash/`: `cd games/hourglass-smash && go vet ./sim && go test ./sim` (and rebuild the wasm per its entry to check it still compiles for `js/wasm`).
 - Prefer a quick headless render to confirm no runtime errors when you touch
   `src/game.js`.
