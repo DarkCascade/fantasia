@@ -42,7 +42,7 @@ uniform vec4  uEa;     // god/beam A: stub glow, front glow, charge, dissolve
 uniform vec4  uEb;
 uniform vec4  uXa;     // god A: danger, glory, -, -
 uniform vec4  uXb;
-uniform vec4  uBall;   // radius, energy, weight of A's colour, spin
+uniform vec4  uBall;   // radius, energy, weight of A's color, spin
 uniform vec4  uRip0;   // lens ripples: x, y, age, amplitude
 uniform vec4  uRip1;
 uniform vec4  uRip2;
@@ -191,7 +191,7 @@ vec3 beam(vec2 p, float mzx, float dir, vec4 B, vec4 P, vec4 E,
 
   }
 
-  // halo (long, coloured falloff, wider than the beam)
+  // halo (long, colored falloff, wider than the beam)
   float halo = 1.0 / (1.0 + r * r * 3.2);
   float halo2 = 1.0 / (1.0 + r * r * 0.35) * (1.0 - smoothstep(2.5, 5.0, r));
   res += (mid * halo * 0.55 + edg * halo2 * 0.20) * covG * (0.55 + 0.45 * thick);
@@ -287,7 +287,7 @@ vec3 god(vec2 p, float side, vec4 P, vec4 E, vec4 X, float style,
   }
   col += body * shape;
 
-  // orbit rings: more of them as the civilisation ages
+  // orbit rings: more of them as the civilization ages
   float nR = 1.0 + floor(tier * 0.4);
   for (int k = 0; k < 4; k++) {
     if (float(k) >= nR) break;

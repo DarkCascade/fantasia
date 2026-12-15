@@ -4,7 +4,7 @@
  * Helion (the sun, the Sunborn) and Selune (the moon, the Moonkin) fire
  * giant anime beams at each other. You never aim: you SEVER a beam by tapping
  * it, the other beam surges through the gap, and whoever's beam reaches the
- * far god wins the round. A win pays the winning civilisation's currency; both
+ * far god wins the round. A win pays the winning civilization's currency; both
  * currencies buy the ages that make each people, and so each god, stronger.
  * Once both peoples are grown they meet, then go to war, and the gods' wins
  * feed the war while the war feeds the gods back.
@@ -856,7 +856,7 @@
       }
     }
 
-    // game-space x of a point along beam `side` at normalised distance u
+    // game-space x of a point along beam `side` at normalized distance u
     beamX(side, u) {
       return side === 0 ? this.mz * (u - 1) : this.mz * (1 - u);
     }
@@ -943,7 +943,7 @@
       const c = COL[side].mid;
       this.parts.push({ k: "e", x: x, y: y, vx: rnd(-0.25, 0.25), vy: rnd(-0.3, 0.3), life: rnd(1.0, 2.2), max: 2.2, size: rnd(1.4, 3.2), c: c, drag: 0.4 });
     }
-    // sides: array of civ indices to draw colours from (repeat to weight)
+    // sides: array of civ indices to draw colors from (repeat to weight)
     fxBurst(x, y, n, s0, s1, sides, life, size) {
       const k = this.calm ? 0.5 : 1;
       n = Math.round(n * k);
@@ -1300,7 +1300,7 @@
           ? "The two peoples do not know the other exists. When both reach the Iron Age, they will meet."
           : rel === "contact"
           ? "The peoples have met. Trade flows and tempers rise; war is coming (" + Math.max(0, Sim.TENSION_ROUNDS - w.contactRounds) + " clashes away)."
-          : "The peoples are at war. The front shifts with their strength and with the favour of each god's recent wins. A civilisation that is overrun falls back " +
+          : "The peoples are at war. The front shifts with their strength and with the favor of each god's recent wins. A civilization that is overrun falls back " +
             Sim.CONQUEST_FALL + " ages.";
       const st = w.stats;
       const html =

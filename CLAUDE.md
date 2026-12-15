@@ -314,20 +314,20 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
   cyan) from the right. **Tap a beam to sever it**: a gap opens between the stub and the front, the cut remnant is
   eaten at `packetSpeed`, and the beam re-ignites after `severTime` (0.55 s) while the other beam shoves the clash
   point. Chained cuts on the same beam add shove (+30%/tap, cap 2.4x). The round is won at |x| >= `winX` 0.94; the
-  winning civilisation pays its currency (swift-win bonus up to x1.5). **Pace is a requirement, not a taste**: ~5 taps
+  winning civilization pays its currency (swift-win bonus up to x1.5). **Pace is a requirement, not a taste**: ~5 taps
   in ~2 s win, 3 do not, and an idle clash resolves in ~15 s (`test/eternal-clash.test.js` asserts all three, so
   retune `vMax`/`pressureAfter` with it open). No external assets.
   - **Split.** `sim.js` is pure and seeded (UMD `window.EternalClashSim` / `module.exports`): `World.step(dt)`
     at a fixed 1/60, phases `charge -> fire -> clash -> result`, `sever(side, u)`, `skip()`, `buy(side, id)`,
     `shop(side)`, `serialize/load`, `drainEvents()`, and a `demo` autoplayer for the title. **`CFG` is the one place to
-    tune.** Sim coordinates are normalised (muzzles at +-1); the view scales by the muzzle half-width `mz`.
+    tune.** Sim coordinates are normalized (muzzles at +-1); the view scales by the muzzle half-width `mz`.
   - **Economy (both currencies, always).** Every upgrade costs its own civ's currency **plus the other civ's**
     (34%), so neither side can be fed alone. Per civ: Advance age (Stone, Bronze, Iron, Classical, Medieval,
     Gunpowder, Industrial, Atomic, Stellar; cost `30 * 3.0^age`), Harvest (tithes +25%/lvl, max 10) and Zeal
     (+6% beam power/lvl, max 8); world-level Trade Routes (max 5, after contact). A civ's age and zeal drive its god's
     beam power, so progress is a real edge.
   - **Contact and war.** Both civs >= Iron = contact; `TENSION_ROUNDS` (10) later they go to war. The front moves by
-    military strength (age x favour x glory); each round the winner gains favour (+0.22, decaying) so the god who
+    military strength (age x favor x glory); each round the winner gains favor (+0.22, decaying) so the god who
     keeps winning arms the army that is winning. The war "edge" feeds god power (+25%) and yield (+-35%). A conquest
     drops the loser `CONQUEST_FALL` (2) ages, gives the winner glory (**capped at `MAX_GLORY` 10**; uncapped, a bot farmed
     conquests forever) and a 45 s truce. A lopsided economy stalls the lagging side on purpose and is recoverable by
@@ -336,7 +336,7 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
     (sparks, rings, cut slash lines, embers) and a DOM HUD/shop/title. The shader draws the nebula, both gods (eyes,
     orbit rings that multiply with age, sun rays / moon crescent, dissolve when losing), analytic anime beams (plasma
     body, 1-3 helix strands by tier, crawling lightning, streamers, halo, cut seam flare, a comet at the severed
-    head), the split-colour clash sphere, lens ripples, ACES tonemap, vignette and grain. Beam heavy work is early-outed
+    head), the split-color clash sphere, lens ripples, ACES tonemap, vignette and grain. Beam heavy work is early-outed
     beyond `r > 2.4`, god far-glow past `4.6R` and the ball past `4.8`, which matters on phones. Tricks that cost
     time to find: use **Gaussian** falloffs for slashes/streaks (Laplacian tails draw full-height lines), mask
     the dissolve `burn` by the god's zone, and damp ball glow as it grows or the win frame floods white. Adaptive

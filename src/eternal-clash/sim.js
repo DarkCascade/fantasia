@@ -4,12 +4,12 @@
  * Two gods, Helion (the Sunborn) and Selune (the Moonkin), are locked in an
  * endless beam duel. The player never fires: they SEVER a beam by tapping it,
  * which cuts that beam for a moment so the other one surges forward. A round
- * ends when one beam reaches the other god; the winner's civilisation pays out
- * its own currency. Both currencies are needed to advance either civilisation
+ * ends when one beam reaches the other god; the winner's civilization pays out
+ * its own currency. Both currencies are needed to advance either civilization
  * through the ages, and once both have grown up they meet, then go to war,
  * and an edge in one arena becomes an edge in the other.
  *
- * Units. The beam axis is normalised: god A's muzzle is x = -1, god B's is
+ * Units. The beam axis is normalized: god A's muzzle is x = -1, god B's is
  * x = +1, and the clash point `x` lives in between. A beam's own coordinate
  * `u` is the distance from ITS muzzle along the axis (0..2). The view scales
  * both by its own muzzle half-length.
@@ -53,7 +53,7 @@
   const WIN_X = CFG.winX;
   const FAVOR_PER_WIN = 0.22;
   const FAVOR_DECAY = 0.012; // per second
-  const CONTACT_AGE = 2; // both civilisations at Iron or beyond
+  const CONTACT_AGE = 2; // both civilizations at Iron or beyond
   const TENSION_ROUNDS = 10; // rounds of uneasy trade before war
   const WAR_RATE = 0.03; // front units per second at full imbalance
   const WAR_LINE_EVERY = 24; // seconds between battle reports
@@ -96,7 +96,7 @@
     { name: "Classical Age", blurb: "Empires, roads and epic poems.", war: "Phalanxes grind against each other at the strait." },
     { name: "Medieval Age", blurb: "Cathedrals, castles and crusades.", war: "A castle falls after a long, bitter siege." },
     { name: "Gunpowder Age", blurb: "Muskets, galleons and cannon-smoke.", war: "Broadsides roll across a smoking sea." },
-    { name: "Industrial Age", blurb: "Steam, steel and smokestack skylines.", war: "Armoured trains rake the trench lines." },
+    { name: "Industrial Age", blurb: "Steam, steel and smokestack skylines.", war: "Armored trains rake the trench lines." },
     { name: "Atomic Age", blurb: "They split the atom, then the sky.", war: "Rockets arc over the horizon in silence." },
     { name: "Stellar Age", blurb: "They look up and see their gods.", war: "Orbital lances stitch fire across the dark." },
   ];
@@ -249,7 +249,7 @@
     }
 
     // Tap a beam. `side` 0 = A (left), 1 = B (right); `u` is the tap position
-    // along that beam measured from its muzzle, in normalised units (0..2).
+    // along that beam measured from its muzzle, in normalized units (0..2).
     sever(side, u) {
       if (this.phase === "result") {
         if (this.phaseT >= CFG.resultSkipAfter) this.startRound();
@@ -579,7 +579,7 @@
       this.demoT -= dt;
       if (this.demoT > 0) return;
       this.demoT = 0.18 + this.rng() * 0.5 + (this.rng() < 0.25 ? 1.2 : 0);
-      // favour the side that is currently losing so it stays a duel
+      // favor the side that is currently losing so it stays a duel
       const side = this.rng() < 0.5 + this.x * 0.45 ? 0 : 1;
       const b = this.beams[side];
       this.sever(side, this.rng() * Math.max(0.2, b.head));

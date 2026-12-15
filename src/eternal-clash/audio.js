@@ -1,5 +1,5 @@
 /*
- * ETERNAL CLASH — synthesised sound (WebAudio, no files).
+ * ETERNAL CLASH — synthesized sound (WebAudio, no files).
  *
  * Two persistent beam voices (a detuned saw + square through a resonant
  * low-pass, one per god) swell and brighten with how hard each beam is

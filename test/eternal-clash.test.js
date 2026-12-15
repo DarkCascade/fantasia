@@ -106,7 +106,7 @@ test("cutting one beam frees the other if it was dark (no double-locking)", () =
   assert.ok(w.beams[1].timer > 0.4);
 });
 
-test("a win pays only the winner's people, faster wins pay more, and favour builds", () => {
+test("a win pays only the winner's people, faster wins pay more, and favor builds", () => {
   const fast = new S.World({ seed: 2 });
   tapRun(fast, 1, 6, 0.3);
   assert.equal(fast.winner, 0);
@@ -221,7 +221,7 @@ test("war: an overrun people falls back and the conqueror gains glory (capped)",
   assert.ok(w.civs[1].age >= 0);
 });
 
-test("the war edge feeds the gods: the winning civilisation's god hits harder", () => {
+test("the war edge feeds the gods: the winning civilization's god hits harder", () => {
   const w = new S.World({ seed: 1 });
   w.civs[0].age = 3;
   w.civs[1].age = 3;
