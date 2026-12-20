@@ -699,6 +699,10 @@
               Hourglass Smash
               <small>Fling a cube, topple the neck</small>
             </button>
+            <button id="btn-reflow" class="tile" type="button" style="--a:#4a7fd6;--b:#2a1f6e">
+              Reflow
+              <small>Climb the menu. Turn the screen.</small>
+            </button>
           </div>
         </section>
         <section class="shelf">
@@ -777,6 +781,10 @@
   <script src="src/night-shift-courier/levels.js"></script>
   <script src="src/night-shift-courier/sim.js"></script>
   <script src="src/night-shift-courier.js"></script>
+  <!-- Reflow: the pure rules + levels (unit-tested under Node), then the DOM view. -->
+  <script src="src/reflow/sim.js"></script>
+  <script src="src/reflow/levels.js"></script>
+  <script src="src/reflow.js"></script>
   <script>
     // Wire up the Fantasia selector. Each game's Phaser instance is created on
     // demand when its button is pressed, so the menu is always shown first.
@@ -902,6 +910,11 @@
         if (typeof window.launchNightShiftCourier === "function") window.launchNightShiftCourier();
       });
 
+      document.getElementById("btn-reflow").addEventListener("click", function () {
+        hideMenu();
+        if (typeof window.launchReflow === "function") window.launchReflow();
+      });
+
       document.getElementById("btn-hollowmoon").addEventListener("click", function () {
         hideMenu();
         if (typeof window.launchHollowMoon === "function") window.launchHollowMoon();
@@ -939,6 +952,7 @@
           if (window.hallwayCombatGame) { try { window.hallwayCombatGame.destroy(); } catch (e) {} window.hallwayCombatGame = null; }
           if (window.nightShiftCourierGame) { try { window.nightShiftCourierGame.destroy(); } catch (e) {} window.nightShiftCourierGame = null; }
           if (window.hollowMoonGame) { try { window.hollowMoonGame.destroy(); } catch (e) {} window.hollowMoonGame = null; }
+          if (window.reflowGame) { try { window.reflowGame.destroy(); } catch (e) {} window.reflowGame = null; }
           // Hourglass Smash is a Go/WebAssembly game in an iframe; destroy() removes it.
           if (window.hourglassSmashGame) { try { window.hourglassSmashGame.destroy(); } catch (e) {} window.hourglassSmashGame = null; }
           if (window.paperAirplaneGame) { try { window.paperAirplaneGame.destroy(true); } catch (e) {} window.paperAirplaneGame = null; }

@@ -1666,6 +1666,22 @@ in `index.html`, styled after a 1970s Disney title card); picking a game boots i
   level (tune the numbers after real play; maybe a level-select screen);
   (3) try tall **scrolling** levels (camera follows the plane) later.
 
+- **Reflow** (`src/reflow.js` + `src/reflow/{sim,levels}.js`) — a platformer where
+  **the Fantasia menu is the level** (Puzzle & Physics shelf): clones of the real menu
+  tiles are laid out by a CSS grid, and that layout is the geometry. Landscape is 4
+  columns, portrait 2; turning the screen, dragging the window past square, **F** or the
+  ⟲ button re-wraps it, and you **ride the tile you stand on** (mid-air requests wait for
+  the landing). Climb to the marquee. An experiment in "divergent constraint": responsive
+  layout, normally a bug source, is the only verb. `sim.js` is pure (UMD) and `flow()`
+  there must keep matching CSS grid auto-placement (the view measures the real grid;
+  the solver and tests use `flow`). A level is a pattern string (`#` tile, `=` double
+  width, `.` empty). `solve()` plays scripted jumps through the real physics and proves
+  each level is unbeatable in either layout alone; find new ones with
+  `node experiments/reflow/search.js [cells] [reflows] [seed] [tries]`, and rerun
+  `test/reflow.test.js` after touching `TUNE`. Progress in `localStorage`
+  `reflow-progress`. `launchReflow({level})` is 1-based; `window.reflowGame.destroy()`
+  takes no arguments, `.game.world` is the live sim.
+
 ```
 index.html             Fantasia selector menu, page shell, mobile styles
 src/game.js            Flappy Bird logic + procedural textures; window.launchFlappyBird()
@@ -1711,6 +1727,9 @@ src/night-shift-courier.js  Night Shift Courier action platformer view/HUD/scree
 src/night-shift-courier/  levels.js (leg builder + the five legs, UMD) and sim.js (pure rules, UMD, unit-tested)
 src/hourglass-smash.js  Hourglass Smash launcher (iframes games/hourglass-smash/); window.launchHourglassSmash()
 games/hourglass-smash/  Hourglass Smash: Go + Ebitengine -> WebAssembly (sim/ physics+tests, main.go view, index.html loader; main.wasm built in CI)
+src/reflow.js          Reflow, the menu-as-level platformer (DOM view); window.launchReflow({level?})
+src/reflow/            sim.js (pure rules + level solver, UMD) and levels.js (pattern strings)
+experiments/reflow/    search.js: random level search using the solver
 test/                  Node unit tests (node --test test/*.test.js); night-shift-replays.json holds the bot's recorded wins; not deployed
 museum/                Ashen Spire (Godot/WASM export); served at /museum/
 vendor/phaser.min.js   Phaser 4.1.0 (vendored)
@@ -1885,7 +1904,7 @@ experiments/orb-cascade/  Orb Cascade: single-file three.js prototype of a glowi
   `launchGloomHollow3D`, `launchAuroraBarrage`, `launchBarkQuest`, `launchSlopeman`, `launchNovaMerge`,
   `launchPlanetaryTycoon`, `launchGreenlit`, `launchTheButton`, `launchChibiCrawl`,
   `launchTinyHaulers`, `launchHollowMoon`, `launchHallwayCombat`, `launchCeaseDesist`,
-  `launchHourglassSmash`, `launchNightShiftCourier`);
+  `launchHourglassSmash`, `launchNightShiftCourier`, `launchReflow`);
   the menu buttons
   call these to
   create the chosen game (once) into `#game-container`, and
